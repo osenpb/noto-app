@@ -2,7 +2,7 @@
 
 use crate::{
     Action, Group, GroupDialog, NotesApp,
-    theme::{self, Mode, Palette, View},
+    theme::{self, ColorTarget, Mode, Palette, View},
 };
 use eframe::egui::{
     self, Align, Color32, CornerRadius, FontId, Key, Layout, Rect, RichText, Sense, Stroke,
@@ -197,7 +197,7 @@ impl NotesApp {
         self.handle_shortcuts(&ctx);
         self.window_title(&ctx);
 
-        let p = theme::palette(self.settings.theme);
+        let p = self.settings.palette();
         let mut action: Option<Action> = None;
 
         // La barra lateral va primero para ocupar toda la altura.
@@ -308,6 +308,10 @@ impl NotesApp {
                             let ctx = ui.ctx().clone();
                             self.set_theme(&ctx, mode);
                         }
+                    }
+                    ui.separator();
+                    if ui.button("Personalizar colores…").clicked() {
+                        self.color_dialog = Some(ColorTarget::Button);
                     }
                 });
                 let can_delete = self.path.is_some();
@@ -443,14 +447,19 @@ impl NotesApp {
                 ui.painter()
                     .rect_filled(card, CornerRadius::same(8), p.hover);
             }
-            let color = if selected { p.accent_text } else { p.text };
+            let color = if selected { p.selected_ink } else { p.text };
             let width = card.width() - 20.0;
             let title = one_line(ui, &note.title, FontId::proportional(14.5), color, width);
             ui.painter()
                 .galley(card.min + vec2(10.0, 6.0), title, color);
-            let when = one_line(ui, &note.when, FontId::proportional(11.5), p.muted, width);
+            let faded = if selected {
+                p.selected_ink.gamma_multiply(0.7)
+            } else {
+                p.muted
+            };
+            let when = one_line(ui, &note.when, FontId::proportional(11.5), faded, width);
             ui.painter()
-                .galley(card.min + vec2(10.0, 26.0), when, p.muted);
+                .galley(card.min + vec2(10.0, 26.0), when, faded);
             if resp.clicked() {
                 *action = Some(Action::Open(note.path.clone(), group.name.clone()));
             }
@@ -597,6 +606,8 @@ impl NotesApp {
             }
         }
 
+        self.color_picker(ctx, p);
+
         // Nombre de un grupo nuevo o renombrado
         if let Some((dialog, mut name, mut error)) = self.group_dialog.take() {
             let mut decision: Option<bool> = None;
@@ -665,6 +676,89 @@ fn reading_style(ui: &mut Ui, p: &Palette) {
     widgets.active.fg_stroke.color = strong;
     widgets.noninteractive.corner_radius = CornerRadius::same(4);
     widgets.inactive.corner_radius = CornerRadius::same(4);
+}
+
+impl NotesApp {
+    /// Selector de colores del tema actual. Los cambios se ven al momento.
+    fn color_picker(&mut self, ctx: &egui::Context, p: &Palette) {
+        let Some(mut target) = self.color_dialog else {
+            return;
+        };
+        let mode = self.settings.theme;
+        let before = self.settings;
+        let mut done = false;
+        let modal = egui::Modal::new(egui::Id::unique("colors")).show(ctx, |ui| {
+            ui.set_width(290.0);
+            ui.heading(format!("Colores · tema {}", mode.label()));
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                for option in ColorTarget::ALL {
+                    if ui
+                        .selectable_label(target == option, option.label())
+                        .clicked()
+                    {
+                        target = option;
+                    }
+                }
+            });
+            ui.add_space(6.0);
+
+            let shown = self.settings.palette();
+            let mut color = match target {
+                ColorTarget::Button => shown.accent,
+                ColorTarget::Selected => shown.accent_soft,
+            };
+            let mut changed = false;
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 5.0;
+                for hex in theme::SWATCHES {
+                    let option = theme::rgb(hex);
+                    if swatch(ui, p, option, option == color) {
+                        color = option;
+                        changed = true;
+                    }
+                }
+            });
+            ui.add_space(8.0);
+            ui.spacing_mut().slider_width = 290.0;
+            changed |= egui::color_picker::color_picker_color32(
+                ui,
+                &mut color,
+                egui::color_picker::Alpha::Opaque,
+            );
+            if changed {
+                self.settings.set_color(mode, target, Some(color));
+            }
+
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if ui.button("Restablecer").clicked() {
+                    self.settings.set_color(mode, target, None);
+                }
+                ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                    let ok = filled_button("Listo", shown.accent, shown.on_accent, shown.pill);
+                    done = ui.add(ok).clicked();
+                });
+            });
+        });
+        done |= modal.should_close();
+        self.color_dialog = (!done).then_some(target);
+        // Mientras se arrastra en la paleta no se escribe a disco en cada fotograma.
+        if done || (before != self.settings && !ctx.input(|i| i.pointer.any_down())) {
+            self.settings.store();
+        }
+    }
+}
+
+/// Muestra redonda de color; la activa lleva un anillo.
+fn swatch(ui: &mut Ui, p: &Palette, color: Color32, active: bool) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
+    let painter = ui.painter();
+    painter.circle(rect.center(), 9.0, color, Stroke::new(1.0, p.border));
+    if active || resp.hovered() {
+        painter.circle_stroke(rect.center(), 11.5, Stroke::new(1.5, p.text));
+    }
+    resp.clicked()
 }
 
 /// Etiqueta con el título que sigue al puntero mientras se arrastra.

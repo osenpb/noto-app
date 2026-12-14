@@ -14,7 +14,7 @@ use std::{
     path::PathBuf,
     time::{Duration, Instant},
 };
-use theme::{Mode, Settings, View};
+use theme::{ColorTarget, Mode, Settings, View};
 
 /// Tiempo sin teclear antes de guardar automáticamente.
 const SAVE_DELAY: Duration = Duration::from_millis(600);
@@ -91,6 +91,8 @@ struct NotesApp {
     /// Nota pendiente de confirmar para eliminar (ruta, etiqueta).
     pending_delete: Option<(PathBuf, String)>,
     pending_delete_group: Option<String>,
+    /// Selector de colores abierto, con la parte que se está editando.
+    color_dialog: Option<ColorTarget>,
     /// Diálogo de grupo abierto, con el nombre tecleado y el último error.
     group_dialog: Option<(GroupDialog, String, String)>,
     /// El diálogo de grupo acaba de abrirse y debe quitarle el teclado al editor.
@@ -116,6 +118,7 @@ impl NotesApp {
             trimmed: false,
             pending_delete: None,
             pending_delete_group: None,
+            color_dialog: None,
             group_dialog: None,
             focus_dialog: false,
         };

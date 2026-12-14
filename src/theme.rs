@@ -51,12 +51,47 @@ impl Mode {
     }
 }
 
+/// Parte de la interfaz cuyo color puede elegir el usuario.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum ColorTarget {
+    /// Botones principales, como "Nueva nota".
+    Button,
+    /// Fondo de la nota seleccionada en la lista.
+    Selected,
+}
+
+impl ColorTarget {
+    pub const ALL: [ColorTarget; 2] = [ColorTarget::Button, ColorTarget::Selected];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ColorTarget::Button => "Botones",
+            ColorTarget::Selected => "Nota seleccionada",
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            ColorTarget::Button => "boton",
+            ColorTarget::Selected => "seleccion",
+        }
+    }
+}
+
+/// Muestras rápidas del selector de colores.
+pub const SWATCHES: [u32; 10] = [
+    0x101828, 0xffffff, 0x2a6a47, 0x1d4ed8, 0x6d28d9, 0xbe185d, 0xb42318, 0xc2410c, 0xf2c94c,
+    0x0f766e,
+];
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Settings {
     pub theme: Mode,
     pub view: View,
     /// La lista de notas de la izquierda está desplegada.
     pub show_list: bool,
+    /// Colores propios por tema y parte; None usa el del tema.
+    pub colors: [[Option<Color32>; 2]; 3],
 }
 
 impl Default for Settings {
@@ -65,6 +100,7 @@ impl Default for Settings {
             theme: Mode::Dark,
             view: View::Text,
             show_list: false,
+            colors: [[None; 2]; 3],
         }
     }
 }
@@ -96,7 +132,7 @@ impl Settings {
                 "lista=visible" => s.show_list = true,
                 "vista=dividida" => s.view = View::Split,
                 "vista=markdown" => s.view = View::Preview,
-                _ => {}
+                other => s.parse_color(other),
             }
         }
         s
@@ -114,7 +150,87 @@ impl Settings {
             View::Preview => "markdown",
         };
         let list = if self.show_list { "visible" } else { "oculta" };
-        format!("tema={theme}\nvista={view}\nlista={list}\n")
+        let mut text = format!("tema={theme}\nvista={view}\nlista={list}\n");
+        for mode in Mode::ALL {
+            for target in ColorTarget::ALL {
+                if let Some(c) = self.color(mode, target) {
+                    let [r, g, b, _] = c.to_array();
+                    let key = color_key(mode, target);
+                    text.push_str(&format!("{key}=#{r:02x}{g:02x}{b:02x}\n"));
+                }
+            }
+        }
+        text
+    }
+
+    fn parse_color(&mut self, line: &str) {
+        let Some((key, value)) = line.split_once("=#") else {
+            return;
+        };
+        let Some(hex) = (value.len() == 6)
+            .then(|| u32::from_str_radix(value, 16).ok())
+            .flatten()
+        else {
+            return;
+        };
+        for mode in Mode::ALL {
+            for target in ColorTarget::ALL {
+                if key == color_key(mode, target) {
+                    self.set_color(mode, target, Some(rgb(hex)));
+                }
+            }
+        }
+    }
+
+    pub fn color(&self, mode: Mode, target: ColorTarget) -> Option<Color32> {
+        self.colors[mode as usize][target as usize]
+    }
+
+    pub fn set_color(&mut self, mode: Mode, target: ColorTarget, color: Option<Color32>) {
+        self.colors[mode as usize][target as usize] = color;
+    }
+
+    /// La paleta del tema actual con los colores del usuario aplicados.
+    pub fn palette(&self) -> Palette {
+        let mut p = palette(self.theme);
+        if let Some(c) = self.color(self.theme, ColorTarget::Button) {
+            p.accent = c;
+            p.on_accent = ink_for(c);
+        }
+        if let Some(c) = self.color(self.theme, ColorTarget::Selected) {
+            p.accent_soft = c;
+            p.selected_ink = ink_for(c);
+        }
+        p
+    }
+}
+
+fn color_key(mode: Mode, target: ColorTarget) -> String {
+    let theme = match mode {
+        Mode::Light => "claro",
+        Mode::Warm => "calido",
+        Mode::Dark => "oscuro",
+    };
+    format!("color.{theme}.{}", target.key())
+}
+
+/// Texto oscuro o blanco, el que más contraste dé sobre `fill`.
+pub fn ink_for(fill: Color32) -> Color32 {
+    let linear = |v: u8| {
+        let v = f32::from(v) / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let luminance =
+        0.2126 * linear(fill.r()) + 0.7152 * linear(fill.g()) + 0.0722 * linear(fill.b());
+    // Por encima de este punto el negro contrasta más que el blanco.
+    if luminance > 0.179 {
+        rgb(0x101828)
+    } else {
+        Color32::WHITE
     }
 }
 
@@ -214,6 +330,8 @@ pub struct Palette {
     /// Acento para texto e indicadores sobre el fondo.
     pub accent_text: Color32,
     pub accent_soft: Color32,
+    /// Texto de la nota seleccionada, sobre `accent_soft`.
+    pub selected_ink: Color32,
     pub danger: Color32,
     pub selection: Color32,
     /// Redondez de los botones principales.
@@ -222,7 +340,7 @@ pub struct Palette {
     pub title: FontId,
 }
 
-const fn rgb(hex: u32) -> Color32 {
+pub const fn rgb(hex: u32) -> Color32 {
     Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
 }
 
@@ -240,6 +358,7 @@ pub fn palette(mode: Mode) -> Palette {
             on_accent: rgb(0xffffff),
             accent_text: rgb(0x17150f),
             accent_soft: rgb(0xe0d4a5),
+            selected_ink: rgb(0x17150f),
             danger: rgb(0xb42318),
             selection: rgb(0xdfcb7e),
             pill: 18,
@@ -257,6 +376,7 @@ pub fn palette(mode: Mode) -> Palette {
             on_accent: rgb(0xffffff),
             accent_text: rgb(0x20553a),
             accent_soft: rgb(0xe9f2ec),
+            selected_ink: rgb(0x20553a),
             danger: rgb(0xd92d20),
             selection: rgb(0xbfdcc9),
             pill: 10,
@@ -274,6 +394,7 @@ pub fn palette(mode: Mode) -> Palette {
             on_accent: rgb(0x101828),
             accent_text: rgb(0x8cc4a0),
             accent_soft: rgb(0x1b2e23),
+            selected_ink: rgb(0x8cc4a0),
             danger: rgb(0xd92d20),
             selection: rgb(0x2c4d3a),
             pill: 10,
@@ -329,15 +450,32 @@ mod tests {
         for theme in Mode::ALL {
             for view in [View::Text, View::Split, View::Preview] {
                 for show_list in [false, true] {
-                    let s = Settings {
+                    let mut s = Settings {
                         theme,
                         view,
                         show_list,
+                        ..Settings::default()
                     };
+                    s.set_color(theme, ColorTarget::Selected, Some(rgb(0x1d4ed8)));
                     assert_eq!(Settings::parse(&s.serialize()), s);
                 }
             }
         }
         assert_eq!(Settings::parse("basura"), Settings::default());
+        assert_eq!(
+            Settings::parse("color.claro.boton=#zz"),
+            Settings::default()
+        );
+    }
+
+    #[test]
+    fn color_propio_cambia_la_paleta_con_texto_legible() {
+        let mut s = Settings::default();
+        s.set_color(Mode::Dark, ColorTarget::Button, Some(rgb(0x1d4ed8)));
+        assert_eq!(s.palette().accent, rgb(0x1d4ed8));
+        assert_eq!(s.palette().on_accent, Color32::WHITE);
+        assert_eq!(ink_for(rgb(0xf2c94c)), rgb(0x101828));
+        s.theme = Mode::Light;
+        assert_eq!(s.palette().accent, palette(Mode::Light).accent);
     }
 }
