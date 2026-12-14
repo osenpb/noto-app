@@ -10,6 +10,7 @@ A small, fast note-taking app for Windows. Your notes are plain Markdown files o
 - Plain text, split and rendered Markdown views
 - Light, warm and dark themes, with customizable colors
 - Autosave; deleted notes go to the recycle bin
+- Zoom with `Ctrl` + mouse wheel or `Ctrl` + `+` / `-` / `0`
 - English and Spanish interface (`ES / EN` button; Spanish by default)
 
 ## Install

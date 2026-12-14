@@ -217,6 +217,7 @@ impl NotesApp {
     pub(crate) fn draw(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         self.handle_shortcuts(&ctx);
+        self.handle_zoom(&ctx);
         self.window_title(&ctx);
 
         let p = self.settings.palette();
@@ -668,6 +669,15 @@ impl NotesApp {
             }
             ui.add_space(4.0);
             ui.label(RichText::new(meta).size(12.5).color(p.muted));
+            // Solo aparece con un tamaño distinto del normal; un clic lo restablece.
+            if self.settings.zoom != 100 {
+                let label = format!("{}%", self.settings.zoom);
+                let reset = egui::Button::new(RichText::new(label).size(12.5).color(p.muted));
+                let hint = lang.t("Volver al 100 % (Ctrl+0)", "Back to 100% (Ctrl+0)");
+                if ui.add(reset).on_hover_text(hint).clicked() {
+                    ui.ctx().set_zoom_factor(1.0);
+                }
+            }
         });
     }
 
@@ -1171,5 +1181,23 @@ mod tests {
         assert!(loose.exists() && !moved.exists(), "debe volver a la raíz");
 
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn el_zoom_cambia_el_tamano_y_tiene_limites() {
+        let dir = std::env::temp_dir().join(format!("noto-zoom-{}", std::process::id()));
+        let mut app = NotesApp::new(dir, Settings::default());
+        let ctx = egui::Context::default();
+        theme::setup(&ctx);
+        frame(&ctx, &mut app, vec![]);
+
+        frame(&ctx, &mut app, vec![Event::Zoom(1.5)]);
+        frame(&ctx, &mut app, vec![]);
+        assert_eq!(app.settings.zoom, 150);
+        assert!((ctx.zoom_factor() - 1.5).abs() < 0.01);
+
+        frame(&ctx, &mut app, vec![Event::Zoom(100.0)]);
+        frame(&ctx, &mut app, vec![]);
+        assert_eq!(app.settings.zoom, 250);
     }
 }

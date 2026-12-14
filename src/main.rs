@@ -419,6 +419,21 @@ impl NotesApp {
         self.settings.store();
     }
 
+    /// Ctrl + rueda cambia el tamaño (Ctrl +, - y 0 ya los atiende egui). Se recuerda.
+    fn handle_zoom(&mut self, ctx: &egui::Context) {
+        let delta = ctx.input(|i| i.zoom_delta());
+        let current = ctx.zoom_factor();
+        let percent = (current * delta * 100.0).round() as u16;
+        let clamped = theme::clamp_zoom(percent);
+        if delta != 1.0 || clamped != percent {
+            ctx.set_zoom_factor(f32::from(clamped) / 100.0);
+        }
+        if clamped != self.settings.zoom {
+            self.settings.zoom = clamped;
+            self.settings.store();
+        }
+    }
+
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
         let (new, list, save, view) = ctx.input_mut(|i| {
             (
@@ -514,6 +529,8 @@ fn main() -> eframe::Result {
             let settings = Settings::load();
             theme::setup(&cc.egui_ctx);
             theme::apply(&cc.egui_ctx, &settings);
+            cc.egui_ctx
+                .set_zoom_factor(f32::from(settings.zoom) / 100.0);
             Ok(Box::new(NotesApp::new(notes_dir(), settings)))
         }),
     )

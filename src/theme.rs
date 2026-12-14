@@ -105,6 +105,8 @@ pub struct Settings {
     /// La lista de notas de la izquierda está desplegada.
     pub show_list: bool,
     pub lang: Lang,
+    /// Tamaño de la interfaz en porcentaje.
+    pub zoom: u16,
     /// Colores propios por tema y parte; None usa el del tema.
     pub colors: [[Option<Color32>; 4]; 3],
 }
@@ -116,6 +118,7 @@ impl Default for Settings {
             view: View::Text,
             show_list: false,
             lang: Lang::default(),
+            zoom: 100,
             colors: [[None; 4]; 3],
         }
     }
@@ -131,6 +134,10 @@ impl Settings {
 
     /// Si no se puede escribir, la preferencia solo dura esta sesión.
     pub fn store(&self) {
+        // Los tests no deben pisar las preferencias reales.
+        if cfg!(test) {
+            return;
+        }
         if let Some(path) = settings_path() {
             if let Some(dir) = path.parent() {
                 let _ = fs::create_dir_all(dir);
@@ -149,7 +156,10 @@ impl Settings {
                 "idioma=en" => s.lang = Lang::En,
                 "vista=dividida" => s.view = View::Split,
                 "vista=markdown" => s.view = View::Preview,
-                other => s.parse_color(other),
+                other => match other.strip_prefix("zoom=").and_then(|v| v.parse().ok()) {
+                    Some(zoom) => s.zoom = clamp_zoom(zoom),
+                    None => s.parse_color(other),
+                },
             }
         }
         s
@@ -168,7 +178,10 @@ impl Settings {
         };
         let list = if self.show_list { "visible" } else { "oculta" };
         let lang = self.lang.code();
-        let mut text = format!("tema={theme}\nvista={view}\nlista={list}\nidioma={lang}\n");
+        let mut text = format!(
+            "tema={theme}\nvista={view}\nlista={list}\nidioma={lang}\nzoom={}\n",
+            self.zoom
+        );
         for mode in Mode::ALL {
             for target in ColorTarget::ALL {
                 if let Some(c) = self.color(mode, target) {
@@ -232,6 +245,11 @@ impl Settings {
         }
         p
     }
+}
+
+/// Entre 60 % y 250 %, para que la interfaz siga siendo usable.
+pub fn clamp_zoom(percent: u16) -> u16 {
+    percent.clamp(60, 250)
 }
 
 fn color_key(mode: Mode, target: ColorTarget) -> String {
@@ -503,6 +521,7 @@ mod tests {
                         view,
                         show_list,
                         lang: Lang::En,
+                        zoom: 130,
                         ..Settings::default()
                     };
                     s.set_color(theme, ColorTarget::Selected, Some(rgb(0x1d4ed8)));
