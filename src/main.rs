@@ -377,7 +377,7 @@ impl NotesApp {
 
     fn set_theme(&mut self, ctx: &egui::Context, mode: Mode) {
         self.settings.theme = mode;
-        theme::apply(ctx, mode);
+        theme::apply(ctx, &self.settings);
         self.settings.store();
     }
 
@@ -475,7 +475,7 @@ fn main() -> eframe::Result {
         Box::new(|cc| {
             let settings = Settings::load();
             theme::setup(&cc.egui_ctx);
-            theme::apply(&cc.egui_ctx, settings.theme);
+            theme::apply(&cc.egui_ctx, &settings);
             Ok(Box::new(NotesApp::new(notes_dir(), settings)))
         }),
     )

@@ -56,7 +56,7 @@ impl Mode {
 pub enum ColorTarget {
     /// Botones principales, como "Nueva nota".
     Button,
-    /// Fondo de la nota seleccionada en la lista.
+    /// Fondo de la nota seleccionada y de las opciones marcadas.
     Selected,
     /// Opción activa del selector Texto / Dividida / Markdown.
     Switch,
@@ -75,7 +75,7 @@ impl ColorTarget {
     pub fn label(self) -> &'static str {
         match self {
             ColorTarget::Button => "Botones",
-            ColorTarget::Selected => "Nota seleccionada",
+            ColorTarget::Selected => "Selección",
             ColorTarget::Switch => "Selector de vista",
             ColorTarget::Group => "Selector de grupo",
         }
@@ -209,6 +209,9 @@ impl Settings {
         if let Some(c) = self.color(self.theme, ColorTarget::Button) {
             p.accent = c;
             p.on_accent = ink_for(c);
+            p.accent_soft = p.bg.lerp_to_gamma(c, 0.22);
+            p.accent_text = c.lerp_to_gamma(p.text, 0.35);
+            p.selected_ink = p.text;
         }
         if let Some(c) = self.color(self.theme, ColorTarget::Selected) {
             p.accent_soft = c;
@@ -330,9 +333,11 @@ pub fn setup(ctx: &egui::Context) {
     });
 }
 
-pub fn apply(ctx: &egui::Context, mode: Mode) {
-    ctx.set_visuals_of(mode.egui_theme(), visuals(mode));
-    ctx.set_theme(mode.egui_theme());
+/// Aplica el tema y los colores del usuario a los controles de egui.
+pub fn apply(ctx: &egui::Context, settings: &Settings) {
+    let theme = settings.theme.egui_theme();
+    ctx.set_visuals_of(theme, visuals(settings));
+    ctx.set_theme(theme);
 }
 
 /// Colores de la marca y grises del auth boilerplate.
@@ -358,7 +363,6 @@ pub struct Palette {
     pub group_fill: Color32,
     pub group_ink: Color32,
     pub danger: Color32,
-    pub selection: Color32,
     /// Redondez de los botones principales.
     pub pill: u8,
     /// Tamaño y peso del título de la nota.
@@ -385,7 +389,6 @@ pub fn palette(mode: Mode) -> Palette {
             accent_soft: rgb(0xe0d4a5),
             selected_ink: rgb(0x17150f),
             danger: rgb(0xb42318),
-            selection: rgb(0xdfcb7e),
             switch_fill: rgb(0xfbf7e6),
             switch_ink: rgb(0x17150f),
             group_fill: rgb(0xe9dfba),
@@ -403,11 +406,10 @@ pub fn palette(mode: Mode) -> Palette {
             muted: rgb(0x667085),
             accent: rgb(0x101828),
             on_accent: rgb(0xffffff),
-            accent_text: rgb(0x20553a),
-            accent_soft: rgb(0xe9f2ec),
-            selected_ink: rgb(0x20553a),
+            accent_text: rgb(0x101828),
+            accent_soft: rgb(0xe4e7ec),
+            selected_ink: rgb(0x101828),
             danger: rgb(0xd92d20),
-            selection: rgb(0xbfdcc9),
             switch_fill: rgb(0xffffff),
             switch_ink: rgb(0x1d2939),
             group_fill: rgb(0xf2f4f7),
@@ -425,11 +427,10 @@ pub fn palette(mode: Mode) -> Palette {
             muted: rgb(0x8b948f),
             accent: rgb(0xffffff),
             on_accent: rgb(0x101828),
-            accent_text: rgb(0x8cc4a0),
-            accent_soft: rgb(0x1b2e23),
-            selected_ink: rgb(0x8cc4a0),
+            accent_text: rgb(0xe4e7ec),
+            accent_soft: rgb(0x2e3431),
+            selected_ink: rgb(0xffffff),
             danger: rgb(0xd92d20),
-            selection: rgb(0x2c4d3a),
             switch_fill: rgb(0x2e3632),
             switch_ink: rgb(0xe4e7ec),
             group_fill: rgb(0x1e2320),
@@ -440,9 +441,9 @@ pub fn palette(mode: Mode) -> Palette {
     }
 }
 
-fn visuals(mode: Mode) -> egui::Visuals {
-    let p = palette(mode);
-    let mut v = match mode.egui_theme() {
+fn visuals(settings: &Settings) -> egui::Visuals {
+    let p = settings.palette();
+    let mut v = match settings.theme.egui_theme() {
         Theme::Light => egui::Visuals::light(),
         Theme::Dark => egui::Visuals::dark(),
     };
@@ -453,9 +454,14 @@ fn visuals(mode: Mode) -> egui::Visuals {
     v.window_stroke = Stroke::new(1.0, p.border);
     v.window_corner_radius = CornerRadius::same(14);
     v.menu_corner_radius = CornerRadius::same(10);
-    v.hyperlink_color = p.accent_text;
-    v.selection.bg_fill = p.selection;
-    v.selection.stroke = Stroke::new(1.0, p.accent_text);
+    // Los enlaces siguen en azul para distinguirse del texto.
+    v.hyperlink_color = match settings.theme {
+        Mode::Dark => rgb(0x8ab4f8),
+        Mode::Light | Mode::Warm => rgb(0x1d4ed8),
+    };
+    // Opciones marcadas de menús y diálogos, y texto seleccionado.
+    v.selection.bg_fill = p.accent_soft;
+    v.selection.stroke = Stroke::new(1.0, p.selected_ink);
     v.text_cursor.stroke = Stroke::new(2.0, p.accent_text);
 
     let w = &mut v.widgets;
@@ -512,6 +518,10 @@ mod tests {
         assert_eq!(s.palette().accent, rgb(0x1d4ed8));
         assert_eq!(s.palette().on_accent, Color32::WHITE);
         assert_eq!(ink_for(rgb(0xf2c94c)), rgb(0x101828));
+        // Los resaltados siguen al color de los botones, salvo que tengan el suyo.
+        assert_ne!(s.palette().accent_soft, palette(Mode::Dark).accent_soft);
+        s.set_color(Mode::Dark, ColorTarget::Selected, Some(rgb(0xf2c94c)));
+        assert_eq!(s.palette().accent_soft, rgb(0xf2c94c));
         s.theme = Mode::Light;
         assert_eq!(s.palette().accent, palette(Mode::Light).accent);
     }

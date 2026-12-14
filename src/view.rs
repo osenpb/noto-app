@@ -798,6 +798,9 @@ impl NotesApp {
         });
         done |= modal.should_close();
         self.color_dialog = (!done).then_some(target);
+        if before != self.settings {
+            theme::apply(ctx, &self.settings);
+        }
         // Mientras se arrastra en la paleta no se escribe a disco en cada fotograma.
         if done || (before != self.settings && !ctx.input(|i| i.pointer.any_down())) {
             self.settings.store();
@@ -993,7 +996,7 @@ mod tests {
         let mut app = NotesApp::new(root.clone(), settings);
         let ctx = egui::Context::default();
         theme::setup(&ctx);
-        theme::apply(&ctx, settings.theme);
+        theme::apply(&ctx, &settings);
         frame(&ctx, &mut app, vec![]);
         frame(&ctx, &mut app, vec![]);
 
