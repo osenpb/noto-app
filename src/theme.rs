@@ -58,15 +58,26 @@ pub enum ColorTarget {
     Button,
     /// Fondo de la nota seleccionada en la lista.
     Selected,
+    /// Opción activa del selector Texto / Dividida / Markdown.
+    Switch,
+    /// Selector de grupo bajo el título.
+    Group,
 }
 
 impl ColorTarget {
-    pub const ALL: [ColorTarget; 2] = [ColorTarget::Button, ColorTarget::Selected];
+    pub const ALL: [ColorTarget; 4] = [
+        ColorTarget::Button,
+        ColorTarget::Selected,
+        ColorTarget::Switch,
+        ColorTarget::Group,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             ColorTarget::Button => "Botones",
             ColorTarget::Selected => "Nota seleccionada",
+            ColorTarget::Switch => "Selector de vista",
+            ColorTarget::Group => "Selector de grupo",
         }
     }
 
@@ -74,6 +85,8 @@ impl ColorTarget {
         match self {
             ColorTarget::Button => "boton",
             ColorTarget::Selected => "seleccion",
+            ColorTarget::Switch => "vista",
+            ColorTarget::Group => "grupo",
         }
     }
 }
@@ -91,7 +104,7 @@ pub struct Settings {
     /// La lista de notas de la izquierda está desplegada.
     pub show_list: bool,
     /// Colores propios por tema y parte; None usa el del tema.
-    pub colors: [[Option<Color32>; 2]; 3],
+    pub colors: [[Option<Color32>; 4]; 3],
 }
 
 impl Default for Settings {
@@ -100,7 +113,7 @@ impl Default for Settings {
             theme: Mode::Dark,
             view: View::Text,
             show_list: false,
-            colors: [[None; 2]; 3],
+            colors: [[None; 4]; 3],
         }
     }
 }
@@ -200,6 +213,14 @@ impl Settings {
         if let Some(c) = self.color(self.theme, ColorTarget::Selected) {
             p.accent_soft = c;
             p.selected_ink = ink_for(c);
+        }
+        if let Some(c) = self.color(self.theme, ColorTarget::Switch) {
+            p.switch_fill = c;
+            p.switch_ink = ink_for(c);
+        }
+        if let Some(c) = self.color(self.theme, ColorTarget::Group) {
+            p.group_fill = c;
+            p.group_ink = ink_for(c);
         }
         p
     }
@@ -332,6 +353,10 @@ pub struct Palette {
     pub accent_soft: Color32,
     /// Texto de la nota seleccionada, sobre `accent_soft`.
     pub selected_ink: Color32,
+    pub switch_fill: Color32,
+    pub switch_ink: Color32,
+    pub group_fill: Color32,
+    pub group_ink: Color32,
     pub danger: Color32,
     pub selection: Color32,
     /// Redondez de los botones principales.
@@ -361,6 +386,10 @@ pub fn palette(mode: Mode) -> Palette {
             selected_ink: rgb(0x17150f),
             danger: rgb(0xb42318),
             selection: rgb(0xdfcb7e),
+            switch_fill: rgb(0xfbf7e6),
+            switch_ink: rgb(0x17150f),
+            group_fill: rgb(0xe9dfba),
+            group_ink: rgb(0x17150f),
             pill: 18,
             title: FontId::proportional(34.0),
         },
@@ -379,6 +408,10 @@ pub fn palette(mode: Mode) -> Palette {
             selected_ink: rgb(0x20553a),
             danger: rgb(0xd92d20),
             selection: rgb(0xbfdcc9),
+            switch_fill: rgb(0xffffff),
+            switch_ink: rgb(0x1d2939),
+            group_fill: rgb(0xf2f4f7),
+            group_ink: rgb(0x1d2939),
             pill: 10,
             title: semibold(28.0),
         },
@@ -397,6 +430,10 @@ pub fn palette(mode: Mode) -> Palette {
             selected_ink: rgb(0x8cc4a0),
             danger: rgb(0xd92d20),
             selection: rgb(0x2c4d3a),
+            switch_fill: rgb(0x2e3632),
+            switch_ink: rgb(0xe4e7ec),
+            group_fill: rgb(0x1e2320),
+            group_ink: rgb(0xe4e7ec),
             pill: 10,
             title: semibold(28.0),
         },

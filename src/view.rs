@@ -137,9 +137,11 @@ fn view_switch(ui: &mut Ui, p: &Palette, current: View) -> Option<View> {
         let active = view == current;
         if active {
             ui.painter()
-                .rect_filled(segment, CornerRadius::same(8), p.raised);
+                .rect_filled(segment, CornerRadius::same(8), p.switch_fill);
         }
-        let color = if active || resp.hovered() {
+        let color = if active {
+            p.switch_ink
+        } else if resp.hovered() {
             p.text
         } else {
             p.muted
@@ -487,23 +489,35 @@ impl NotesApp {
         }
         ui.add_space(2.0);
         ui.horizontal_wrapped(|ui| {
-            egui::ComboBox::from_id_salt("group")
-                .selected_text(
-                    RichText::new(self.group.as_deref().unwrap_or("Sin grupo")).size(13.0),
-                )
-                .show_ui(ui, |ui| {
-                    for group in &self.groups {
-                        let selected = self.group == group.name;
-                        let label = group.name.as_deref().unwrap_or("Sin grupo");
-                        if ui.selectable_label(selected, label).clicked() && !selected {
-                            *action = Some(Action::MoveCurrent(group.name.clone()));
+            ui.scope(|ui| {
+                let widgets = &mut ui.visuals_mut().widgets;
+                for state in [
+                    &mut widgets.inactive,
+                    &mut widgets.hovered,
+                    &mut widgets.active,
+                    &mut widgets.open,
+                ] {
+                    state.weak_bg_fill = p.group_fill;
+                    state.fg_stroke.color = p.group_ink;
+                }
+                egui::ComboBox::from_id_salt("group")
+                    .selected_text(
+                        RichText::new(self.group.as_deref().unwrap_or("Sin grupo")).size(13.0),
+                    )
+                    .show_ui(ui, |ui| {
+                        for group in &self.groups {
+                            let selected = self.group == group.name;
+                            let label = group.name.as_deref().unwrap_or("Sin grupo");
+                            if ui.selectable_label(selected, label).clicked() && !selected {
+                                *action = Some(Action::MoveCurrent(group.name.clone()));
+                            }
                         }
-                    }
-                    ui.separator();
-                    if ui.selectable_label(false, "+ Nuevo grupo…").clicked() {
-                        *action = Some(Action::CreateGroup { move_note: true });
-                    }
-                });
+                        ui.separator();
+                        if ui.selectable_label(false, "+ Nuevo grupo…").clicked() {
+                            *action = Some(Action::CreateGroup { move_note: true });
+                        }
+                    });
+            });
             let mut meta = format!("{} caracteres", self.text.chars().count());
             if !self.status.is_empty() {
                 meta = format!("{meta}  ·  {}", self.status);
@@ -691,22 +705,29 @@ impl NotesApp {
             ui.set_width(290.0);
             ui.heading(format!("Colores · tema {}", mode.label()));
             ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                for option in ColorTarget::ALL {
-                    if ui
-                        .selectable_label(target == option, option.label())
-                        .clicked()
-                    {
-                        target = option;
+            egui::Grid::new("color_targets")
+                .num_columns(2)
+                .show(ui, |ui| {
+                    for (i, option) in ColorTarget::ALL.into_iter().enumerate() {
+                        if ui
+                            .selectable_label(target == option, option.label())
+                            .clicked()
+                        {
+                            target = option;
+                        }
+                        if i % 2 == 1 {
+                            ui.end_row();
+                        }
                     }
-                }
-            });
+                });
             ui.add_space(6.0);
 
             let shown = self.settings.palette();
             let mut color = match target {
                 ColorTarget::Button => shown.accent,
                 ColorTarget::Selected => shown.accent_soft,
+                ColorTarget::Switch => shown.switch_fill,
+                ColorTarget::Group => shown.group_fill,
             };
             let mut changed = false;
             ui.horizontal_wrapped(|ui| {
@@ -720,7 +741,7 @@ impl NotesApp {
                 }
             });
             ui.add_space(8.0);
-            ui.spacing_mut().slider_width = 290.0;
+            ui.spacing_mut().slider_width = 240.0;
             changed |= egui::color_picker::color_picker_color32(
                 ui,
                 &mut color,
