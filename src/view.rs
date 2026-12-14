@@ -1,0 +1,706 @@
+//! Dibujo de la interfaz: barra lateral, barra superior, editor, vista Markdown y diálogos.
+
+use crate::{
+    Action, Group, GroupDialog, NotesApp,
+    theme::{self, Mode, Palette, View},
+};
+use eframe::egui::{
+    self, Align, Color32, CornerRadius, FontId, Key, Layout, Rect, RichText, Sense, Stroke,
+    StrokeKind, Ui, pos2, text::LayoutJob, vec2,
+};
+use egui_commonmark::CommonMarkViewer;
+use std::{sync::Arc, time::Instant};
+
+/// Ancho máximo de la columna de escritura, para que las líneas no se hagan eternas.
+const COLUMN: f32 = 720.0;
+const PADDING: f32 = 28.0;
+
+#[derive(Clone, Copy)]
+enum Icon {
+    Sidebar,
+    Plus,
+    Trash,
+    Sun,
+    /// Sol en el horizonte: el modo cálido.
+    Sunset,
+    Moon,
+}
+
+/// Botón cuadrado con un icono dibujado, sin depender de los glifos de la fuente.
+fn icon_button(ui: &mut Ui, p: &Palette, icon: Icon, hint: &str, enabled: bool) -> egui::Response {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, resp) = ui.allocate_exact_size(vec2(30.0, 30.0), sense);
+    let hovered = enabled && resp.hovered();
+    let painter = ui.painter();
+    if hovered {
+        painter.rect_filled(rect, CornerRadius::same(8), p.hover);
+    }
+    let color = if !enabled {
+        p.muted.gamma_multiply(0.45)
+    } else if hovered {
+        p.text
+    } else {
+        p.muted
+    };
+    let line = Stroke::new(1.5, color);
+    let c = rect.center();
+    let at = |x: f32, y: f32| pos2(c.x + x, c.y + y);
+    let segment = |a, b| {
+        painter.line_segment([a, b], line);
+    };
+    match icon {
+        Icon::Sidebar => {
+            let outer = Rect::from_center_size(c, vec2(16.0, 14.0));
+            painter.rect_stroke(outer, CornerRadius::same(3), line, StrokeKind::Middle);
+            segment(at(-3.0, -7.0), at(-3.0, 7.0));
+        }
+        Icon::Plus => {
+            segment(at(-6.0, 0.0), at(6.0, 0.0));
+            segment(at(0.0, -6.0), at(0.0, 6.0));
+        }
+        Icon::Trash => {
+            segment(at(-7.0, -4.5), at(7.0, -4.5));
+            segment(at(-2.5, -7.0), at(2.5, -7.0));
+            segment(at(-5.0, -4.5), at(-4.0, 7.0));
+            segment(at(5.0, -4.5), at(4.0, 7.0));
+            segment(at(-4.0, 7.0), at(4.0, 7.0));
+        }
+        Icon::Sun => {
+            painter.circle_stroke(c, 3.5, line);
+            for k in 0..8 {
+                let (sin, cos) = (k as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+                segment(at(cos * 6.0, sin * 6.0), at(cos * 8.0, sin * 8.0));
+            }
+        }
+        Icon::Sunset => {
+            let horizon = 3.0;
+            let arc = (0..=12)
+                .map(|k| {
+                    let (sin, cos) = (k as f32 * std::f32::consts::PI / 12.0).sin_cos();
+                    at(-cos * 5.0, horizon - sin * 5.0)
+                })
+                .collect();
+            painter.line(arc, line);
+            segment(at(-8.0, horizon), at(8.0, horizon));
+            segment(at(-5.0, horizon + 3.5), at(5.0, horizon + 3.5));
+            segment(at(0.0, -7.0), at(0.0, -5.0));
+            segment(at(-6.5, -4.0), at(-5.0, -2.5));
+            segment(at(6.5, -4.0), at(5.0, -2.5));
+        }
+        Icon::Moon => {
+            painter.circle_filled(c, 6.5, color);
+            let cut = if hovered { p.hover } else { p.bg };
+            painter.circle_filled(at(3.5, -2.5), 5.5, cut);
+        }
+    }
+    resp.on_hover_text(hint)
+}
+
+/// Selector de vista: una píldora con la opción activa resaltada.
+fn view_switch(ui: &mut Ui, p: &Palette, current: View) -> Option<View> {
+    const OPTIONS: [(View, &str); 3] = [
+        (View::Text, "Texto"),
+        (View::Split, "Dividida"),
+        (View::Preview, "Markdown"),
+    ];
+    const SEGMENT: egui::Vec2 = vec2(76.0, 26.0);
+    let size = vec2(SEGMENT.x * OPTIONS.len() as f32 + 6.0, SEGMENT.y + 6.0);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(10), p.hover);
+    let mut chosen = None;
+    for (i, (view, label)) in OPTIONS.into_iter().enumerate() {
+        let segment =
+            Rect::from_min_size(rect.min + vec2(3.0 + SEGMENT.x * i as f32, 3.0), SEGMENT);
+        let resp = ui
+            .interact(segment, ui.scope_id().with(("view", i)), Sense::click())
+            .on_hover_text("Ctrl+M cambia de vista");
+        let active = view == current;
+        if active {
+            ui.painter()
+                .rect_filled(segment, CornerRadius::same(8), p.raised);
+        }
+        let color = if active || resp.hovered() {
+            p.text
+        } else {
+            p.muted
+        };
+        ui.painter().text(
+            segment.center(),
+            egui::Align2::CENTER_CENTER,
+            label,
+            FontId::proportional(14.0),
+            color,
+        );
+        if resp.clicked() {
+            chosen = Some(view);
+        }
+    }
+    chosen
+}
+
+/// Botón relleno (acción principal o de peligro).
+fn filled_button(text: &str, fill: Color32, radius: u8) -> egui::Button<'_> {
+    egui::Button::new(RichText::new(text).color(Color32::WHITE))
+        .fill(fill)
+        .stroke(Stroke::NONE)
+        .corner_radius(CornerRadius::same(radius))
+}
+
+/// Texto de una sola línea recortado con "…".
+fn one_line(ui: &Ui, text: &str, font: FontId, color: Color32, width: f32) -> Arc<egui::Galley> {
+    let mut job = LayoutJob::simple_singleline(text.to_owned(), font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+    ui.painter().layout_job(job)
+}
+
+/// Coloca el contenido en una columna centrada.
+fn column<R>(ui: &mut Ui, max: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let available = ui.available_width();
+    let width = (available - PADDING * 2.0).clamp(0.0, max);
+    ui.horizontal_top(|ui| {
+        let spacing = ui.spacing().item_spacing.x;
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.add_space((available - width) / 2.0);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.x = spacing;
+            ui.set_width(width);
+            add(ui)
+        })
+        .inner
+    })
+    .inner
+}
+
+impl NotesApp {
+    pub(crate) fn draw(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        self.handle_shortcuts(&ctx);
+        self.window_title(&ctx);
+
+        let p = theme::palette(self.settings.theme);
+        let mut action: Option<Action> = None;
+
+        // La barra lateral va primero para ocupar toda la altura.
+        if self.settings.show_list {
+            egui::Panel::left("list")
+                .resizable(true)
+                .default_size(248.0)
+                .size_range(200.0..=380.0)
+                .frame(egui::Frame::new().fill(p.sidebar).inner_margin(12.0))
+                .show(ui, |ui| self.sidebar(ui, &p, &mut action));
+        }
+
+        egui::Panel::top("toolbar")
+            .show_separator_line(false)
+            .frame(
+                egui::Frame::new()
+                    .fill(p.bg)
+                    .inner_margin(egui::Margin::symmetric(12, 10)),
+            )
+            .show(ui, |ui| self.toolbar(ui, &p, &mut action));
+
+        // En la vista dividida las dos mitades usan todo el ancho.
+        let max = match self.settings.view {
+            View::Split => f32::INFINITY,
+            View::Text | View::Preview => COLUMN,
+        };
+        egui::Panel::top("header")
+            .show_separator_line(false)
+            .frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin {
+                top: 8,
+                bottom: 10,
+                ..Default::default()
+            }))
+            .show(ui, |ui| {
+                column(ui, max, |ui| self.header(ui, &p, &mut action));
+            });
+
+        if let Some(action) = action {
+            self.apply(action);
+        }
+        self.dialogs(&ctx, &p);
+
+        let body = egui::Frame::new().fill(p.bg);
+        match self.settings.view {
+            View::Text => {
+                egui::CentralPanel::default()
+                    .frame(body)
+                    .show(ui, |ui| self.editor(ui, &p, COLUMN));
+            }
+            View::Split => {
+                let half = ui.available_width() / 2.0;
+                egui::Panel::right("preview")
+                    .resizable(true)
+                    .default_size(half)
+                    .frame(body)
+                    .show(ui, |ui| self.preview(ui, &p, f32::INFINITY));
+                egui::CentralPanel::default()
+                    .frame(body)
+                    .show(ui, |ui| self.editor(ui, &p, f32::INFINITY));
+            }
+            View::Preview => {
+                egui::CentralPanel::default()
+                    .frame(body)
+                    .show(ui, |ui| self.preview(ui, &p, COLUMN));
+            }
+        }
+    }
+
+    fn window_title(&self, ctx: &egui::Context) {
+        let title = self.title.trim();
+        let name = if !title.is_empty() {
+            title.to_owned()
+        } else {
+            match &self.path {
+                Some(path) => path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("nota")
+                    .to_owned(),
+                None => "Nota nueva".to_owned(),
+            }
+        };
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("{name} — Noto")));
+    }
+
+    fn toolbar(&mut self, ui: &mut Ui, p: &Palette, action: &mut Option<Action>) {
+        ui.horizontal(|ui| {
+            // Con la lista oculta, sus controles viven aquí.
+            if !self.settings.show_list {
+                if icon_button(ui, p, Icon::Sidebar, "Mostrar lista (Ctrl+L)", true).clicked() {
+                    *action = Some(Action::ToggleList);
+                }
+                if icon_button(ui, p, Icon::Plus, "Nueva nota (Ctrl+N)", true).clicked() {
+                    self.new_note();
+                }
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let icon = match self.settings.theme {
+                    Mode::Light => Icon::Sun,
+                    Mode::Warm => Icon::Sunset,
+                    Mode::Dark => Icon::Moon,
+                };
+                let button = icon_button(ui, p, icon, "Tema", true);
+                egui::Popup::menu(&button).show(|ui| {
+                    for mode in Mode::ALL {
+                        let selected = self.settings.theme == mode;
+                        if ui.selectable_label(selected, mode.label()).clicked() {
+                            let ctx = ui.ctx().clone();
+                            self.set_theme(&ctx, mode);
+                        }
+                    }
+                });
+                let can_delete = self.path.is_some();
+                if icon_button(ui, p, Icon::Trash, "Eliminar nota", can_delete).clicked() {
+                    // Guarda antes para que la etiqueta refleje lo último escrito.
+                    self.flush();
+                    if let Some(path) = self.path.clone() {
+                        self.ask_delete(path);
+                    }
+                }
+                ui.add_space(4.0);
+                if let Some(view) = view_switch(ui, p, self.settings.view) {
+                    self.set_view(view);
+                }
+            });
+        });
+    }
+
+    fn sidebar(&self, ui: &mut Ui, p: &Palette, action: &mut Option<Action>) {
+        ui.horizontal(|ui| {
+            ui.add_space(4.0);
+            ui.label(RichText::new("Noto").font(theme::semibold(20.0)));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if icon_button(ui, p, Icon::Sidebar, "Ocultar lista (Ctrl+L)", true).clicked() {
+                    *action = Some(Action::ToggleList);
+                }
+            });
+        });
+        ui.add_space(6.0);
+        let new = filled_button("+  Nueva nota", p.accent, p.pill)
+            .min_size(vec2(ui.available_width(), 36.0));
+        if ui.add(new).on_hover_text("Ctrl+N").clicked() {
+            *action = Some(Action::NewIn(self.group.clone()));
+        }
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            ui.add_space(4.0);
+            ui.label(RichText::new("NOTAS").size(11.0).color(p.muted));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let add = egui::Button::new(RichText::new("+ Grupo").size(12.5).color(p.muted))
+                    .frame(false);
+                if ui.add(add).clicked() {
+                    *action = Some(Action::CreateGroup { move_note: false });
+                }
+            });
+        });
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| self.note_list(ui, p, action));
+    }
+
+    fn note_list(&self, ui: &mut Ui, p: &Palette, action: &mut Option<Action>) {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        let has_groups = self.groups.len() > 1;
+        for group in &self.groups {
+            let Some(name) = &group.name else {
+                if has_groups && !group.notes.is_empty() {
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        ui.add_space(4.0);
+                        ui.label(RichText::new("Sin grupo").size(12.0).color(p.muted));
+                    });
+                } else if !has_groups && group.notes.is_empty() {
+                    ui.add_space(8.0);
+                    ui.vertical_centered(|ui| {
+                        ui.label(RichText::new("Aún no hay notas").color(p.muted));
+                    });
+                }
+                self.note_rows(ui, p, group, 0.0, action);
+                continue;
+            };
+            let open = !self.collapsed.contains(name);
+            group_row(ui, p, name, group.notes.len(), open, action);
+            if open {
+                self.note_rows(ui, p, group, 14.0, action);
+            }
+        }
+    }
+
+    fn note_rows(
+        &self,
+        ui: &mut Ui,
+        p: &Palette,
+        group: &Group,
+        indent: f32,
+        action: &mut Option<Action>,
+    ) {
+        for note in &group.notes {
+            let selected = self.path.as_ref() == Some(&note.path);
+            let (rect, resp) =
+                ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::click());
+            let card = Rect::from_min_max(pos2(rect.left() + indent, rect.top()), rect.max);
+            if selected {
+                ui.painter()
+                    .rect_filled(card, CornerRadius::same(8), p.accent_soft);
+            } else if resp.hovered() {
+                ui.painter()
+                    .rect_filled(card, CornerRadius::same(8), p.hover);
+            }
+            let color = if selected { p.accent_text } else { p.text };
+            let width = card.width() - 20.0;
+            let title = one_line(ui, &note.title, FontId::proportional(14.5), color, width);
+            ui.painter()
+                .galley(card.min + vec2(10.0, 6.0), title, color);
+            let when = one_line(ui, &note.when, FontId::proportional(11.5), p.muted, width);
+            ui.painter()
+                .galley(card.min + vec2(10.0, 26.0), when, p.muted);
+            if resp.clicked() {
+                *action = Some(Action::Open(note.path.clone(), group.name.clone()));
+            }
+            resp.context_menu(|ui| {
+                if ui.button("Eliminar").clicked() {
+                    *action = Some(Action::DeleteNote(note.path.clone()));
+                    ui.close();
+                }
+            });
+        }
+    }
+
+    fn header(&mut self, ui: &mut Ui, p: &Palette, action: &mut Option<Action>) {
+        let title_edit = egui::TextEdit::singleline(&mut self.title)
+            .hint_text(RichText::new("Sin título").color(p.muted.gamma_multiply(0.7)))
+            .font(p.title.clone())
+            .frame(egui::Frame::NONE)
+            .desired_width(f32::INFINITY);
+        let title_resp = ui.add(title_edit);
+        if title_resp.changed() {
+            self.dirty_since = Some(Instant::now());
+        }
+        if title_resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+            self.focus_editor = true; // Enter pasa al cuerpo
+        }
+        ui.add_space(2.0);
+        ui.horizontal_wrapped(|ui| {
+            egui::ComboBox::from_id_salt("group")
+                .selected_text(
+                    RichText::new(self.group.as_deref().unwrap_or("Sin grupo")).size(13.0),
+                )
+                .show_ui(ui, |ui| {
+                    for group in &self.groups {
+                        let selected = self.group == group.name;
+                        let label = group.name.as_deref().unwrap_or("Sin grupo");
+                        if ui.selectable_label(selected, label).clicked() && !selected {
+                            *action = Some(Action::MoveCurrent(group.name.clone()));
+                        }
+                    }
+                    ui.separator();
+                    if ui.selectable_label(false, "+ Nuevo grupo…").clicked() {
+                        *action = Some(Action::CreateGroup { move_note: true });
+                    }
+                });
+            let mut meta = format!("{} caracteres", self.text.chars().count());
+            if !self.status.is_empty() {
+                meta = format!("{meta}  ·  {}", self.status);
+            }
+            ui.add_space(4.0);
+            ui.label(RichText::new(meta).size(12.5).color(p.muted));
+        });
+    }
+
+    fn editor(&mut self, ui: &mut Ui, p: &Palette, max: f32) {
+        egui::ScrollArea::vertical()
+            .id_salt("editor")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let height = ui.available_height();
+                column(ui, max, |ui| {
+                    let color = p.text;
+                    // Interlineado amplio para que el texto respire.
+                    let mut layouter = |ui: &Ui, text: &dyn egui::TextBuffer, width: f32| {
+                        let format = egui::TextFormat {
+                            font_id: FontId::proportional(16.0),
+                            color,
+                            line_height: Some(25.0),
+                            ..Default::default()
+                        };
+                        let mut job = LayoutJob::single_section(text.as_str().to_owned(), format);
+                        job.wrap.max_width = width;
+                        ui.fonts_mut(|f| f.layout_job(job))
+                    };
+                    let editor = egui::TextEdit::multiline(&mut self.text)
+                        .hint_text(
+                            RichText::new("Empieza a escribir…").color(p.muted.gamma_multiply(0.7)),
+                        )
+                        .layouter(&mut layouter)
+                        .frame(egui::Frame::NONE)
+                        .lock_focus(true) // Tab inserta tabulación
+                        .desired_width(f32::INFINITY);
+                    let resp = ui.add_sized(vec2(ui.available_width(), height), editor);
+                    if self.focus_editor {
+                        resp.request_focus();
+                        self.focus_editor = false;
+                    }
+                    if resp.changed() {
+                        self.dirty_since = Some(Instant::now());
+                    }
+                });
+            });
+    }
+
+    fn preview(&mut self, ui: &mut Ui, p: &Palette, max: f32) {
+        egui::ScrollArea::vertical()
+            .id_salt("preview")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                column(ui, max, |ui| {
+                    reading_style(ui, p);
+                    if self.text.trim().is_empty() {
+                        ui.label(RichText::new("Nada que mostrar todavía.").color(p.muted));
+                    } else {
+                        CommonMarkViewer::new().show(ui, &mut self.markdown, &self.text);
+                    }
+                    ui.add_space(PADDING);
+                });
+            });
+    }
+
+    fn dialogs(&mut self, ctx: &egui::Context, p: &Palette) {
+        // Confirmación de eliminación de nota
+        if let Some((path, label)) = self.pending_delete.clone() {
+            match confirm(
+                ctx,
+                p,
+                "¿Eliminar nota?",
+                &label,
+                "Se enviará a la papelera de reciclaje.",
+            ) {
+                Some(true) => {
+                    self.pending_delete = None;
+                    self.delete_note(path);
+                }
+                Some(false) => self.pending_delete = None,
+                None => {}
+            }
+        }
+
+        if let Some(name) = self.pending_delete_group.clone() {
+            match confirm(
+                ctx,
+                p,
+                "¿Eliminar grupo?",
+                &name,
+                "Sus notas no se borran: quedan sin grupo.",
+            ) {
+                Some(true) => {
+                    self.pending_delete_group = None;
+                    self.delete_group(&name);
+                }
+                Some(false) => self.pending_delete_group = None,
+                None => {}
+            }
+        }
+
+        // Nombre de un grupo nuevo o renombrado
+        if let Some((dialog, mut name, mut error)) = self.group_dialog.take() {
+            let mut decision: Option<bool> = None;
+            let modal = egui::Modal::new(egui::Id::unique("group_name")).show(ctx, |ui| {
+                ui.set_width(280.0);
+                ui.heading(match dialog {
+                    GroupDialog::Create { .. } => "Nuevo grupo",
+                    GroupDialog::Rename(_) => "Renombrar grupo",
+                });
+                ui.add_space(6.0);
+                let input = ui.add(
+                    egui::TextEdit::singleline(&mut name)
+                        .hint_text("Nombre")
+                        .margin(egui::Margin::symmetric(10, 7))
+                        .desired_width(f32::INFINITY),
+                );
+                if input.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                    decision = Some(true);
+                } else if std::mem::take(&mut self.focus_dialog) {
+                    input.request_focus();
+                }
+                if !error.is_empty() {
+                    ui.colored_label(p.danger, &error);
+                }
+                ui.add_space(10.0);
+                ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                    if ui.add(filled_button("Aceptar", p.accent, p.pill)).clicked() {
+                        decision = Some(true);
+                    }
+                    if ui.button("Cancelar").clicked() {
+                        decision = Some(false);
+                    }
+                });
+            });
+            if modal.should_close() {
+                decision = Some(false);
+            }
+            match decision {
+                Some(true) => {
+                    if let Err(e) = self.submit_group(&dialog, &name) {
+                        error = e;
+                        self.group_dialog = Some((dialog, name, error));
+                    }
+                }
+                Some(false) => {}
+                None => self.group_dialog = Some((dialog, name, error)),
+            }
+        }
+    }
+}
+
+/// Ajustes solo para el Markdown renderizado: el texto baja un tono para que la negrita
+/// destaque, y las casillas de tareas son cuadradas.
+fn reading_style(ui: &mut Ui, p: &Palette) {
+    let body = p.text.lerp_to_gamma(p.muted, 0.35);
+    let strong = if ui.visuals().dark_mode {
+        Color32::WHITE
+    } else {
+        Color32::BLACK
+    };
+    let widgets = &mut ui.visuals_mut().widgets;
+    widgets.noninteractive.fg_stroke.color = body;
+    widgets.active.fg_stroke.color = strong;
+    widgets.noninteractive.corner_radius = CornerRadius::same(4);
+    widgets.inactive.corner_radius = CornerRadius::same(4);
+}
+
+/// Cabecera de un grupo: flecha, nombre y número de notas.
+fn group_row(
+    ui: &mut Ui,
+    p: &Palette,
+    name: &str,
+    count: usize,
+    open: bool,
+    action: &mut Option<Action>,
+) {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
+    if resp.hovered() {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(8), p.hover);
+    }
+    // Flecha: abajo si está desplegado, a la derecha si está plegado.
+    let c = pos2(rect.left() + 11.0, rect.center().y);
+    let points = if open {
+        [vec2(-4.0, -2.0), vec2(0.0, 2.5), vec2(4.0, -2.0)]
+    } else {
+        [vec2(-2.0, -4.0), vec2(2.5, 0.0), vec2(-2.0, 4.0)]
+    };
+    ui.painter().line(
+        points.iter().map(|d| c + *d).collect(),
+        Stroke::new(1.5, p.muted),
+    );
+    let galley = one_line(ui, name, theme::semibold(14.0), p.text, rect.width() - 52.0);
+    ui.painter().galley(
+        pos2(rect.left() + 22.0, rect.center().y - galley.size().y / 2.0),
+        galley,
+        p.text,
+    );
+    ui.painter().text(
+        pos2(rect.right() - 10.0, rect.center().y),
+        egui::Align2::RIGHT_CENTER,
+        count,
+        FontId::proportional(12.0),
+        p.muted,
+    );
+    if resp.clicked() {
+        *action = Some(Action::ToggleGroup(name.to_owned()));
+    }
+    resp.on_hover_text("Clic derecho para más opciones")
+        .context_menu(|ui| {
+            if ui.button("Nueva nota aquí").clicked() {
+                *action = Some(Action::NewIn(Some(name.to_owned())));
+                ui.close();
+            }
+            if ui.button("Renombrar").clicked() {
+                *action = Some(Action::RenameGroup(name.to_owned()));
+                ui.close();
+            }
+            if ui.button("Eliminar grupo").clicked() {
+                *action = Some(Action::DeleteGroup(name.to_owned()));
+                ui.close();
+            }
+        });
+}
+
+/// Diálogo Eliminar / Cancelar. Some(true) confirma, Some(false) cancela (también Esc).
+fn confirm(
+    ctx: &egui::Context,
+    p: &Palette,
+    heading: &str,
+    subject: &str,
+    note: &str,
+) -> Option<bool> {
+    let mut decision = None;
+    let modal = egui::Modal::new(egui::Id::unique("confirm_delete")).show(ctx, |ui| {
+        ui.set_width(300.0);
+        ui.heading(heading);
+        ui.add_space(6.0);
+        ui.label(subject);
+        ui.label(RichText::new(note).color(p.muted));
+        ui.add_space(12.0);
+        ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+            if ui
+                .add(filled_button("Eliminar", p.danger, p.pill))
+                .clicked()
+            {
+                decision = Some(true);
+            }
+            if ui.button("Cancelar").clicked() {
+                decision = Some(false);
+            }
+        });
+    });
+    if modal.should_close() {
+        decision = Some(false);
+    }
+    decision
+}

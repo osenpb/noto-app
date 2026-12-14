@@ -3,16 +3,18 @@
 
 mod store;
 mod theme;
+mod view;
 
 use chrono::Local;
-use eframe::egui::{self, Key, Modifiers, Theme};
-use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
+use eframe::egui::{self, Key, Modifiers};
+use egui_commonmark::CommonMarkCache;
 use std::{
+    collections::HashSet,
     fs,
     path::PathBuf,
     time::{Duration, Instant},
 };
-use theme::{Settings, View};
+use theme::{Mode, Settings, View};
 
 /// Tiempo sin teclear antes de guardar automáticamente.
 const SAVE_DELAY: Duration = Duration::from_millis(600);
@@ -59,6 +61,8 @@ enum Action {
     DeleteGroup(String),
     CreateGroup { move_note: bool },
     MoveCurrent(Option<String>),
+    ToggleGroup(String),
+    ToggleList,
 }
 
 struct NotesApp {
@@ -72,6 +76,8 @@ struct NotesApp {
     dirty_since: Option<Instant>,
     status: String,
     groups: Vec<Group>,
+    /// Grupos plegados en la lista.
+    collapsed: HashSet<String>,
     settings: Settings,
     markdown: CommonMarkCache,
     focus_editor: bool,
@@ -98,6 +104,7 @@ impl NotesApp {
             dirty_since: None,
             status: String::new(),
             groups: Vec::new(),
+            collapsed: HashSet::new(),
             settings,
             markdown: CommonMarkCache::default(),
             focus_editor: true,
@@ -322,6 +329,12 @@ impl NotesApp {
                 ));
             }
             Action::MoveCurrent(group) => self.move_current(group),
+            Action::ToggleGroup(name) => {
+                if !self.collapsed.remove(&name) {
+                    self.collapsed.insert(name);
+                }
+            }
+            Action::ToggleList => self.toggle_list(),
         }
     }
 
@@ -331,12 +344,9 @@ impl NotesApp {
         self.focus_editor = view != View::Preview;
     }
 
-    fn toggle_theme(&mut self, ctx: &egui::Context) {
-        self.settings.theme = match self.settings.theme {
-            Theme::Dark => Theme::Light,
-            Theme::Light => Theme::Dark,
-        };
-        ctx.set_theme(self.settings.theme);
+    fn set_theme(&mut self, ctx: &egui::Context, mode: Mode) {
+        self.settings.theme = mode;
+        theme::apply(ctx, mode);
         self.settings.store();
     }
 
@@ -411,366 +421,8 @@ impl eframe::App for NotesApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let ctx = ui.ctx().clone();
-        self.handle_shortcuts(&ctx);
-
-        let name = if !self.title.trim().is_empty() {
-            self.title.trim().to_owned()
-        } else {
-            match &self.path {
-                Some(p) => p
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("nota")
-                    .to_owned(),
-                None => "Nota nueva".to_owned(),
-            }
-        };
-        ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("{name} — Noto")));
-
-        // Barra superior
-        egui::Panel::top("toolbar").show(ui, |ui| {
-            ui.add_space(2.0);
-            ui.horizontal_wrapped(|ui| {
-                let list_label = if self.settings.show_list {
-                    "⏴ Ocultar lista"
-                } else {
-                    "⏵ Mostrar lista"
-                };
-                if ui.button(list_label).on_hover_text("Ctrl+L").clicked() {
-                    self.toggle_list();
-                }
-                if ui.button("+ Nueva").on_hover_text("Ctrl+N").clicked() {
-                    self.new_note();
-                }
-                let can_delete = self.path.is_some();
-                if ui
-                    .add_enabled(can_delete, egui::Button::new("Eliminar"))
-                    .on_hover_text("Enviar esta nota a la papelera")
-                    .clicked()
-                {
-                    // Guarda antes para que la etiqueta refleje lo último escrito.
-                    self.flush();
-                    if let Some(path) = self.path.clone() {
-                        self.ask_delete(path);
-                    }
-                }
-                ui.separator();
-                for (view, label) in [
-                    (View::Text, "Texto"),
-                    (View::Split, "Dividida"),
-                    (View::Preview, "Markdown"),
-                ] {
-                    if ui
-                        .selectable_label(self.settings.view == view, label)
-                        .on_hover_text("Ctrl+M cambia de vista")
-                        .clicked()
-                    {
-                        self.set_view(view);
-                    }
-                }
-                ui.separator();
-                let theme_label = match self.settings.theme {
-                    Theme::Dark => "Tema claro",
-                    Theme::Light => "Tema oscuro",
-                };
-                if ui.button(theme_label).clicked() {
-                    self.toggle_theme(&ctx);
-                }
-            });
-            ui.add_space(2.0);
-        });
-
-        // Barra de estado
-        egui::Panel::bottom("status").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.weak(&self.status);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.weak("Ctrl+N nueva · Ctrl+L lista · Ctrl+M vista");
-                    ui.weak(format!("{} car.", self.text.chars().count()));
-                });
-            });
-        });
-
-        // Lista de notas, por grupos
-        let mut action: Option<Action> = None;
-        if self.settings.show_list {
-            egui::Panel::left("list")
-                .resizable(true)
-                .default_size(230.0)
-                .show(ui, |ui| {
-                    ui.add_space(4.0);
-                    if ui.button("+ Grupo").clicked() {
-                        action = Some(Action::CreateGroup { move_note: false });
-                    }
-                    ui.separator();
-                    egui::ScrollArea::vertical()
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| self.note_list(ui, &mut action));
-                });
-        }
-
-        // Título y grupo
-        egui::Panel::top("header").show(ui, |ui| {
-            ui.add_space(4.0);
-            let title_edit = egui::TextEdit::singleline(&mut self.title)
-                .hint_text("Título (opcional)")
-                .font(egui::TextStyle::Heading)
-                .frame(egui::Frame::NONE)
-                .desired_width(f32::INFINITY);
-            let title_resp = ui.add(title_edit);
-            if title_resp.changed() {
-                self.dirty_since = Some(Instant::now());
-            }
-            if title_resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                self.focus_editor = true; // Enter pasa al cuerpo
-            }
-            ui.horizontal(|ui| {
-                ui.weak("Grupo");
-                egui::ComboBox::from_id_salt("group")
-                    .selected_text(self.group.as_deref().unwrap_or("Sin grupo"))
-                    .show_ui(ui, |ui| {
-                        for group in &self.groups {
-                            let selected = self.group == group.name;
-                            let label = group.name.as_deref().unwrap_or("Sin grupo");
-                            if ui.selectable_label(selected, label).clicked() && !selected {
-                                action = Some(Action::MoveCurrent(group.name.clone()));
-                            }
-                        }
-                        ui.separator();
-                        if ui.selectable_label(false, "+ Nuevo grupo…").clicked() {
-                            action = Some(Action::CreateGroup { move_note: true });
-                        }
-                    });
-            });
-            ui.add_space(2.0);
-        });
-        if let Some(action) = action {
-            self.apply(action);
-        }
-
-        self.dialogs(&ctx);
-
-        // Editor y vista Markdown
-        match self.settings.view {
-            View::Text => {
-                egui::CentralPanel::default().show(ui, |ui| self.editor(ui));
-            }
-            View::Split => {
-                let half = ui.available_width() / 2.0;
-                egui::Panel::right("preview")
-                    .resizable(true)
-                    .default_size(half)
-                    .show(ui, |ui| self.preview(ui));
-                egui::CentralPanel::default().show(ui, |ui| self.editor(ui));
-            }
-            View::Preview => {
-                egui::CentralPanel::default().show(ui, |ui| self.preview(ui));
-            }
-        }
+        self.draw(ui);
     }
-}
-
-impl NotesApp {
-    fn note_list(&self, ui: &mut egui::Ui, action: &mut Option<Action>) {
-        let has_groups = self.groups.len() > 1;
-        for group in &self.groups {
-            let Some(name) = &group.name else {
-                if has_groups {
-                    ui.add_space(6.0);
-                    ui.weak("Sin grupo");
-                } else if group.notes.is_empty() {
-                    ui.weak("Aún no hay notas.");
-                }
-                self.note_rows(ui, group, action);
-                continue;
-            };
-            let header = egui::CollapsingHeader::new(format!("{name}  ({})", group.notes.len()))
-                .id_salt(name)
-                .default_open(true)
-                .show(ui, |ui| self.note_rows(ui, group, action));
-            header
-                .header_response
-                .on_hover_text("Clic derecho para más opciones")
-                .context_menu(|ui| {
-                    if ui.button("Nueva nota aquí").clicked() {
-                        *action = Some(Action::NewIn(Some(name.clone())));
-                        ui.close();
-                    }
-                    if ui.button("Renombrar").clicked() {
-                        *action = Some(Action::RenameGroup(name.clone()));
-                        ui.close();
-                    }
-                    if ui.button("Eliminar grupo").clicked() {
-                        *action = Some(Action::DeleteGroup(name.clone()));
-                        ui.close();
-                    }
-                });
-        }
-    }
-
-    fn note_rows(&self, ui: &mut egui::Ui, group: &Group, action: &mut Option<Action>) {
-        for note in &group.notes {
-            let selected = self.path.as_ref() == Some(&note.path);
-            let resp = ui
-                .add(
-                    egui::Button::selectable(selected, &note.title)
-                        .truncate()
-                        .min_size(egui::vec2(ui.available_width(), 0.0)),
-                )
-                .on_hover_text(format!("{}\nClic derecho para eliminar", note.when));
-            if resp.clicked() {
-                *action = Some(Action::Open(note.path.clone(), group.name.clone()));
-            }
-            resp.context_menu(|ui| {
-                if ui.button("Eliminar").clicked() {
-                    *action = Some(Action::DeleteNote(note.path.clone()));
-                    ui.close();
-                }
-            });
-        }
-    }
-
-    fn editor(&mut self, ui: &mut egui::Ui) {
-        egui::ScrollArea::vertical()
-            .id_salt("editor")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                let editor = egui::TextEdit::multiline(&mut self.text)
-                    .font(egui::TextStyle::Body)
-                    .frame(egui::Frame::NONE)
-                    .lock_focus(true) // Tab inserta tabulación
-                    .desired_width(f32::INFINITY);
-                let resp = ui.add_sized(ui.available_size(), editor);
-                if self.focus_editor {
-                    resp.request_focus();
-                    self.focus_editor = false;
-                }
-                if resp.changed() {
-                    self.dirty_since = Some(Instant::now());
-                }
-            });
-    }
-
-    fn preview(&mut self, ui: &mut egui::Ui) {
-        egui::ScrollArea::vertical()
-            .id_salt("preview")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                if self.text.trim().is_empty() {
-                    ui.weak("Nada que mostrar todavía.");
-                } else {
-                    CommonMarkViewer::new().show(ui, &mut self.markdown, &self.text);
-                }
-            });
-    }
-
-    fn dialogs(&mut self, ctx: &egui::Context) {
-        // Confirmación de eliminación de nota
-        if let Some((path, label)) = self.pending_delete.clone() {
-            match confirm(
-                ctx,
-                "¿Eliminar nota?",
-                &label,
-                "Se enviará a la papelera de reciclaje.",
-            ) {
-                Some(true) => {
-                    self.pending_delete = None;
-                    self.delete_note(path);
-                }
-                Some(false) => self.pending_delete = None,
-                None => {}
-            }
-        }
-
-        if let Some(name) = self.pending_delete_group.clone() {
-            match confirm(
-                ctx,
-                "¿Eliminar grupo?",
-                &name,
-                "Sus notas no se borran: quedan sin grupo.",
-            ) {
-                Some(true) => {
-                    self.pending_delete_group = None;
-                    self.delete_group(&name);
-                }
-                Some(false) => self.pending_delete_group = None,
-                None => {}
-            }
-        }
-
-        // Nombre de un grupo nuevo o renombrado
-        if let Some((dialog, mut name, mut error)) = self.group_dialog.take() {
-            let mut decision: Option<bool> = None;
-            let modal = egui::Modal::new(egui::Id::unique("group_name")).show(ctx, |ui| {
-                ui.set_width(260.0);
-                ui.heading(match dialog {
-                    GroupDialog::Create { .. } => "Nuevo grupo",
-                    GroupDialog::Rename(_) => "Renombrar grupo",
-                });
-                let input = ui.add(
-                    egui::TextEdit::singleline(&mut name)
-                        .hint_text("Nombre")
-                        .desired_width(f32::INFINITY),
-                );
-                if input.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                    decision = Some(true);
-                } else if std::mem::take(&mut self.focus_dialog) {
-                    input.request_focus();
-                }
-                if !error.is_empty() {
-                    ui.colored_label(ui.visuals().error_fg_color, &error);
-                }
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    if ui.button("Aceptar").clicked() {
-                        decision = Some(true);
-                    }
-                    if ui.button("Cancelar").clicked() {
-                        decision = Some(false);
-                    }
-                });
-            });
-            if modal.should_close() {
-                decision = Some(false);
-            }
-            match decision {
-                Some(true) => {
-                    if let Err(e) = self.submit_group(&dialog, &name) {
-                        error = e;
-                        self.group_dialog = Some((dialog, name, error));
-                    }
-                }
-                Some(false) => {}
-                None => self.group_dialog = Some((dialog, name, error)),
-            }
-        }
-    }
-}
-
-/// Diálogo Eliminar / Cancelar. Some(true) confirma, Some(false) cancela (también Esc).
-fn confirm(ctx: &egui::Context, heading: &str, subject: &str, note: &str) -> Option<bool> {
-    let mut decision = None;
-    let modal = egui::Modal::new(egui::Id::unique("confirm_delete")).show(ctx, |ui| {
-        ui.set_width(300.0);
-        ui.heading(heading);
-        ui.add_space(4.0);
-        ui.label(subject);
-        ui.weak(note);
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            if ui.button("Eliminar").clicked() {
-                decision = Some(true);
-            }
-            if ui.button("Cancelar").clicked() {
-                decision = Some(false);
-            }
-        });
-    });
-    if modal.should_close() {
-        decision = Some(false);
-    }
-    decision
 }
 
 fn main() -> eframe::Result {
@@ -782,8 +434,8 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_icon(icon)
-            .with_inner_size([760.0, 520.0])
-            .with_min_inner_size([240.0, 120.0]),
+            .with_inner_size([940.0, 620.0])
+            .with_min_inner_size([560.0, 320.0]),
         ..Default::default()
     };
     eframe::run_native(
@@ -792,7 +444,7 @@ fn main() -> eframe::Result {
         Box::new(|cc| {
             let settings = Settings::load();
             theme::setup(&cc.egui_ctx);
-            cc.egui_ctx.set_theme(settings.theme);
+            theme::apply(&cc.egui_ctx, settings.theme);
             Ok(Box::new(NotesApp::new(notes_dir(), settings)))
         }),
     )
