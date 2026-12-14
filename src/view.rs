@@ -18,6 +18,13 @@ use std::{
 /// Ancho máximo de la columna de escritura, para que las líneas no se hagan eternas.
 const COLUMN: f32 = 720.0;
 const PADDING: f32 = 28.0;
+const CREDITS: &str = concat!(
+    "Noto ",
+    env!("CARGO_PKG_VERSION_MAJOR"),
+    ".",
+    env!("CARGO_PKG_VERSION_MINOR"),
+    " · creado por Osen"
+);
 
 /// Lo que viaja con el puntero al arrastrar una nota.
 struct DraggedNote {
@@ -315,6 +322,8 @@ impl NotesApp {
                     if ui.button("Personalizar colores…").clicked() {
                         self.color_dialog = Some(ColorTarget::Button);
                     }
+                    ui.separator();
+                    ui.label(RichText::new(CREDITS).size(12.0).color(p.muted));
                 });
                 let can_delete = self.path.is_some();
                 if icon_button(ui, p, Icon::Trash, "Eliminar nota", can_delete).clicked() {
@@ -360,6 +369,18 @@ impl NotesApp {
                 }
             });
         });
+        // Los créditos quedan fijos al pie; la lista ocupa el resto.
+        egui::Panel::bottom("credits")
+            .show_separator_line(false)
+            .frame(egui::Frame::new().inner_margin(egui::Margin {
+                top: 8,
+                ..Default::default()
+            }))
+            .show(ui, |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.label(RichText::new(CREDITS).size(11.5).color(p.muted));
+                });
+            });
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| self.note_list(ui, p, action));
