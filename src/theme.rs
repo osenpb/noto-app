@@ -28,6 +28,8 @@ impl View {
 pub struct Settings {
     pub theme: Theme,
     pub view: View,
+    /// La lista de notas de la izquierda está desplegada.
+    pub show_list: bool,
 }
 
 impl Default for Settings {
@@ -35,6 +37,7 @@ impl Default for Settings {
         Self {
             theme: Theme::Dark,
             view: View::Text,
+            show_list: false,
         }
     }
 }
@@ -62,6 +65,7 @@ impl Settings {
         for line in text.lines() {
             match line.trim() {
                 "tema=claro" => s.theme = Theme::Light,
+                "lista=visible" => s.show_list = true,
                 "vista=dividida" => s.view = View::Split,
                 "vista=markdown" => s.view = View::Preview,
                 _ => {}
@@ -80,7 +84,8 @@ impl Settings {
             View::Split => "dividida",
             View::Preview => "markdown",
         };
-        format!("tema={theme}\nvista={view}\n")
+        let list = if self.show_list { "visible" } else { "oculta" };
+        format!("tema={theme}\nvista={view}\nlista={list}\n")
     }
 }
 
@@ -171,8 +176,14 @@ mod tests {
     fn preferencias_ida_y_vuelta() {
         for theme in [Theme::Light, Theme::Dark] {
             for view in [View::Text, View::Split, View::Preview] {
-                let s = Settings { theme, view };
-                assert_eq!(Settings::parse(&s.serialize()), s);
+                for show_list in [false, true] {
+                    let s = Settings {
+                        theme,
+                        view,
+                        show_list,
+                    };
+                    assert_eq!(Settings::parse(&s.serialize()), s);
+                }
             }
         }
         assert_eq!(Settings::parse("basura"), Settings::default());

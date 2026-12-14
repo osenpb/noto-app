@@ -71,7 +71,6 @@ struct NotesApp {
     text: String,
     dirty_since: Option<Instant>,
     status: String,
-    show_list: bool,
     groups: Vec<Group>,
     settings: Settings,
     markdown: CommonMarkCache,
@@ -98,7 +97,6 @@ impl NotesApp {
             text: String::new(),
             dirty_since: None,
             status: String::new(),
-            show_list: false,
             groups: Vec::new(),
             settings,
             markdown: CommonMarkCache::default(),
@@ -169,7 +167,7 @@ impl NotesApp {
                 Err(e) => self.status = format!("Error al guardar: {e}"),
             }
         }
-        if self.show_list {
+        if self.settings.show_list {
             self.refresh();
         }
     }
@@ -185,8 +183,9 @@ impl NotesApp {
     }
 
     fn toggle_list(&mut self) {
-        self.show_list = !self.show_list;
-        if self.show_list {
+        self.settings.show_list = !self.settings.show_list;
+        self.settings.store();
+        if self.settings.show_list {
             self.flush();
             self.refresh();
         } else {
@@ -433,11 +432,12 @@ impl eframe::App for NotesApp {
         egui::Panel::top("toolbar").show(ui, |ui| {
             ui.add_space(2.0);
             ui.horizontal_wrapped(|ui| {
-                if ui
-                    .selectable_label(self.show_list, "Notas")
-                    .on_hover_text("Ctrl+L")
-                    .clicked()
-                {
+                let list_label = if self.settings.show_list {
+                    "⏴ Ocultar lista"
+                } else {
+                    "⏵ Mostrar lista"
+                };
+                if ui.button(list_label).on_hover_text("Ctrl+L").clicked() {
                     self.toggle_list();
                 }
                 if ui.button("+ Nueva").on_hover_text("Ctrl+N").clicked() {
@@ -494,7 +494,7 @@ impl eframe::App for NotesApp {
 
         // Lista de notas, por grupos
         let mut action: Option<Action> = None;
-        if self.show_list {
+        if self.settings.show_list {
             egui::Panel::left("list")
                 .resizable(true)
                 .default_size(230.0)
