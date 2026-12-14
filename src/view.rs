@@ -159,8 +159,8 @@ fn view_switch(ui: &mut Ui, p: &Palette, current: View) -> Option<View> {
 }
 
 /// Botón relleno (acción principal o de peligro).
-fn filled_button(text: &str, fill: Color32, radius: u8) -> egui::Button<'_> {
-    egui::Button::new(RichText::new(text).color(Color32::WHITE))
+fn filled_button(text: &str, fill: Color32, ink: Color32, radius: u8) -> egui::Button<'_> {
+    egui::Button::new(RichText::new(text).color(ink))
         .fill(fill)
         .stroke(Stroke::NONE)
         .corner_radius(CornerRadius::same(radius))
@@ -337,7 +337,7 @@ impl NotesApp {
             });
         });
         ui.add_space(6.0);
-        let new = filled_button("+  Nueva nota", p.accent, p.pill)
+        let new = filled_button("+  Nueva nota", p.accent, p.on_accent, p.pill)
             .min_size(vec2(ui.available_width(), 36.0));
         if ui.add(new).on_hover_text("Ctrl+N").clicked() {
             *action = Some(Action::NewIn(self.group.clone()));
@@ -623,7 +623,10 @@ impl NotesApp {
                 }
                 ui.add_space(10.0);
                 ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-                    if ui.add(filled_button("Aceptar", p.accent, p.pill)).clicked() {
+                    if ui
+                        .add(filled_button("Aceptar", p.accent, p.on_accent, p.pill))
+                        .clicked()
+                    {
                         decision = Some(true);
                     }
                     if ui.button("Cancelar").clicked() {
@@ -765,7 +768,7 @@ fn confirm(
         ui.add_space(12.0);
         ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
             if ui
-                .add(filled_button("Eliminar", p.danger, p.pill))
+                .add(filled_button("Eliminar", p.danger, Color32::WHITE, p.pill))
                 .clicked()
             {
                 decision = Some(true);

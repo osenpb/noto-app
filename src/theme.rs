@@ -207,8 +207,10 @@ pub struct Palette {
     pub raised: Color32,
     pub text: Color32,
     pub muted: Color32,
-    /// Relleno de botones principales (el texto encima es blanco).
+    /// Relleno de botones principales.
     pub accent: Color32,
+    /// Texto encima de `accent`.
+    pub on_accent: Color32,
     /// Acento para texto e indicadores sobre el fondo.
     pub accent_text: Color32,
     pub accent_soft: Color32,
@@ -235,6 +237,7 @@ pub fn palette(mode: Mode) -> Palette {
             text: rgb(0x17150f),
             muted: rgb(0x6b6651),
             accent: rgb(0x17150f),
+            on_accent: rgb(0xffffff),
             accent_text: rgb(0x17150f),
             accent_soft: rgb(0xe0d4a5),
             danger: rgb(0xb42318),
@@ -250,7 +253,8 @@ pub fn palette(mode: Mode) -> Palette {
             raised: rgb(0xffffff),
             text: rgb(0x1d2939),
             muted: rgb(0x667085),
-            accent: rgb(0x2a6a47),
+            accent: rgb(0x101828),
+            on_accent: rgb(0xffffff),
             accent_text: rgb(0x20553a),
             accent_soft: rgb(0xe9f2ec),
             danger: rgb(0xd92d20),
@@ -266,7 +270,8 @@ pub fn palette(mode: Mode) -> Palette {
             raised: rgb(0x2e3632),
             text: rgb(0xe4e7ec),
             muted: rgb(0x8b948f),
-            accent: rgb(0x2f7750),
+            accent: rgb(0xffffff),
+            on_accent: rgb(0x101828),
             accent_text: rgb(0x8cc4a0),
             accent_soft: rgb(0x1b2e23),
             danger: rgb(0xd92d20),
