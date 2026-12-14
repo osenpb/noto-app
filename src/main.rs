@@ -16,6 +16,9 @@ use std::{
 };
 use theme::{ColorTarget, Mode, Settings, View};
 
+/// El logo en RGBA de 64×64: icono de la ventana y de la barra lateral.
+const LOGO_RGBA: &[u8] = include_bytes!("../assets/icon_64.rgba");
+
 /// Tiempo sin teclear antes de guardar automáticamente.
 const SAVE_DELAY: Duration = Duration::from_millis(600);
 
@@ -84,6 +87,8 @@ struct NotesApp {
     collapsed: HashSet<String>,
     settings: Settings,
     markdown: CommonMarkCache,
+    /// Logo de la barra lateral, subido a la GPU al dibujarla por primera vez.
+    logo: Option<egui::TextureHandle>,
     focus_editor: bool,
     /// Última vez que hubo entrada del usuario (para recortar memoria en reposo).
     last_activity: Instant,
@@ -113,6 +118,7 @@ impl NotesApp {
             collapsed: HashSet::new(),
             settings,
             markdown: CommonMarkCache::default(),
+            logo: None,
             focus_editor: true,
             last_activity: Instant::now(),
             trimmed: false,
@@ -452,7 +458,7 @@ impl eframe::App for NotesApp {
 
 fn main() -> eframe::Result {
     let icon = egui::IconData {
-        rgba: include_bytes!("../assets/icon_64.rgba").to_vec(),
+        rgba: LOGO_RGBA.to_vec(),
         width: 64,
         height: 64,
     };

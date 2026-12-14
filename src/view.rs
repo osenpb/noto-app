@@ -209,6 +209,16 @@ impl NotesApp {
         let p = self.settings.palette();
         let mut action: Option<Action> = None;
 
+        self.logo.get_or_insert_with(|| {
+            let image = egui::ColorImage::from_rgba_unmultiplied([64, 64], crate::LOGO_RGBA);
+            // Con mipmaps no se ve dentado al reducirlo.
+            let options = egui::TextureOptions {
+                mipmap_mode: Some(egui::TextureFilter::Linear),
+                ..egui::TextureOptions::LINEAR
+            };
+            ctx.load_texture("logo", image, options)
+        });
+
         // La barra lateral va primero para ocupar toda la altura.
         if self.settings.show_list {
             egui::Panel::left("list")
@@ -344,6 +354,9 @@ impl NotesApp {
     fn sidebar(&self, ui: &mut Ui, p: &Palette, action: &mut Option<Action>) {
         ui.horizontal(|ui| {
             ui.add_space(4.0);
+            if let Some(logo) = &self.logo {
+                ui.add(egui::Image::new((logo.id(), vec2(28.0, 28.0))));
+            }
             ui.label(RichText::new("Noto").font(theme::semibold(20.0)));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if icon_button(ui, p, Icon::Sidebar, "Ocultar lista (Ctrl+L)", true).clicked() {
