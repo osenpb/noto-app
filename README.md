@@ -35,6 +35,10 @@ cargo build --release
 
 The executable is written to `target/release/noto.exe`.
 
+## License
+
+[MIT](LICENSE)
+
 ## Credits
 
 Built with [egui](https://github.com/emilk/egui). The [Outfit](assets/fonts/OFL.txt) typeface is

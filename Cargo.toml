@@ -2,6 +2,7 @@
 name = "noto"
 version = "1.0.0"
 authors = ["Osen"]
+license = "MIT"
 edition = "2024"
 
 [dependencies]
