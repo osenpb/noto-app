@@ -1,28 +1,40 @@
 ![Noto](assets/logo_wide.png)
 
-Notas rápidas para Windows: grupos, vista Markdown y temas claro, cálido y oscuro.
+A small, fast note-taking app for Windows. Your notes are plain Markdown files on your own computer.
 
-**Versión 1.0** · creado por **Osen**
+**Version 1.0** · created by **Osen**
 
-La interfaz está en español e inglés; se cambia con el botón `ES / EN`.
-*Available in English: use the `ES / EN` button.*
+## Features
 
-## Instalar
+- Groups, with drag and drop to move notes between them
+- Plain text, split and rendered Markdown views
+- Light, warm and dark themes, with customizable colors
+- Autosave; deleted notes go to the recycle bin
+- English and Spanish interface (`ES / EN` button; Spanish by default)
 
-Copia `noto.exe` donde quieras y ábrelo. No necesita instalador.
+## Install
 
-Las notas se guardan como archivos `.md` en `Documentos\\Notas` (cada grupo es una subcarpeta).
-La carpeta se crea al guardar la primera nota. Para usar otra, define la variable `NOTAS_DIR`.
-Las preferencias quedan en `%APPDATA%\\Noto\\ajustes.txt`.
+Download `noto.exe` from the latest release and run it. There is no installer.
+The executable is not code-signed, so Windows SmartScreen may warn you the first time.
 
-## Compilar
+## Where your data lives
+
+| What | Where |
+|---|---|
+| Notes (`.md`, one folder per group) | `Documents\Notas`, or the folder set in `NOTAS_DIR` |
+| Preferences | `%APPDATA%\Noto\ajustes.txt` |
+
+## Build from source
+
+Requires Rust 1.95 or later.
 
 ```sh
 cargo build --release
 ```
 
-El ejecutable queda en `target/release/noto.exe`.
+The executable is written to `target/release/noto.exe`.
 
-## Licencias
+## Credits
 
-La tipografía [Outfit](assets/fonts/OFL.txt) se distribuye bajo la SIL Open Font License.
+Built with [egui](https://github.com/emilk/egui). The [Outfit](assets/fonts/OFL.txt) typeface is
+distributed under the SIL Open Font License.
