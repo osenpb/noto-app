@@ -1,6 +1,7 @@
 // Sin ventana de consola en release.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod i18n;
 mod store;
 mod theme;
 mod view;
@@ -8,6 +9,7 @@ mod view;
 use chrono::Local;
 use eframe::egui::{self, Key, Modifiers};
 use egui_commonmark::CommonMarkCache;
+use i18n::Lang;
 use std::{
     collections::HashSet,
     fs,
@@ -134,7 +136,12 @@ impl NotesApp {
 
     fn ask_delete(&mut self, path: PathBuf) {
         let note = store::describe(&path);
-        let label = format!("{} · {}", note.title, note.when);
+        let title = if note.title.is_empty() {
+            self.settings.lang.t("Sin título", "Untitled")
+        } else {
+            &note.title
+        };
+        let label = format!("{title} · {}", note.when);
         self.pending_delete = Some((path, label));
     }
 
@@ -148,16 +155,24 @@ impl NotesApp {
 
     /// Envía la nota a la papelera de reciclaje (recuperable).
     fn delete_note(&mut self, path: PathBuf) {
+        let lang = self.settings.lang;
         match trash::delete(&path) {
             Ok(()) => {
                 if self.path.as_ref() == Some(&path) {
                     // Importante: limpiar `dirty_since` para que el autoguardado no la recree.
                     self.clear_editor();
                 }
-                self.status = "Nota enviada a la papelera".to_owned();
+                self.status = lang
+                    .t(
+                        "Nota enviada a la papelera",
+                        "Note moved to the recycle bin",
+                    )
+                    .to_owned();
                 self.refresh();
             }
-            Err(e) => self.status = format!("No se pudo eliminar: {e}"),
+            Err(e) => {
+                self.status = format!("{}: {e}", lang.t("No se pudo eliminar", "Could not delete"))
+            }
         }
     }
 
@@ -169,6 +184,7 @@ impl NotesApp {
     }
 
     fn save(&mut self) {
+        let lang = self.settings.lang;
         self.dirty_since = None;
         if self.path.is_none() {
             if self.title.trim().is_empty() && self.text.trim().is_empty() {
@@ -176,15 +192,26 @@ impl NotesApp {
             }
             let dir = store::group_dir(&self.dir, self.group.as_deref());
             if let Err(e) = fs::create_dir_all(&dir) {
-                self.status = format!("Error creando carpeta: {e}");
+                self.status = format!(
+                    "{}: {e}",
+                    lang.t("Error creando carpeta", "Could not create folder")
+                );
                 return;
             }
             self.path = Some(store::new_note_path(&dir));
         }
         if let Some(path) = &self.path {
             match fs::write(path, self.compose()) {
-                Ok(()) => self.status = format!("Guardado {}", Local::now().format("%H:%M:%S")),
-                Err(e) => self.status = format!("Error al guardar: {e}"),
+                Ok(()) => {
+                    self.status = format!(
+                        "{} {}",
+                        lang.t("Guardado", "Saved"),
+                        Local::now().format("%H:%M:%S")
+                    )
+                }
+                Err(e) => {
+                    self.status = format!("{}: {e}", lang.t("Error al guardar", "Could not save"))
+                }
             }
         }
         if self.settings.show_list {
@@ -224,6 +251,7 @@ impl NotesApp {
     }
 
     fn open(&mut self, path: PathBuf, group: Option<String>) {
+        let lang = self.settings.lang;
         self.flush();
         match fs::read_to_string(&path) {
             Ok(content) => {
@@ -235,7 +263,9 @@ impl NotesApp {
                 self.status.clear();
                 self.focus_editor = true;
             }
-            Err(e) => self.status = format!("No se pudo abrir: {e}"),
+            Err(e) => {
+                self.status = format!("{}: {e}", lang.t("No se pudo abrir", "Could not open"))
+            }
         }
     }
 
@@ -256,20 +286,21 @@ impl NotesApp {
     }
 
     fn move_current(&mut self, group: Option<String>) {
+        let lang = self.settings.lang;
         self.flush();
         if let Some(path) = &self.path {
             let dest = store::group_dir(&self.dir, group.as_deref());
             match store::move_note(path, &dest) {
                 Ok(moved) => self.path = Some(moved),
                 Err(e) => {
-                    self.status = format!("No se pudo mover: {e}");
+                    self.status = format!("{}: {e}", lang.t("No se pudo mover", "Could not move"));
                     return;
                 }
             }
         }
         self.status = match &group {
-            Some(name) => format!("Grupo: {name}"),
-            None => "Sin grupo".to_owned(),
+            Some(name) => format!("{}: {name}", lang.t("Grupo", "Group")),
+            None => lang.t("Sin grupo", "No group").to_owned(),
         };
         self.group = group;
         self.refresh();
@@ -277,6 +308,7 @@ impl NotesApp {
 
     /// Mueve a otro grupo una nota de la lista, esté abierta o no.
     fn move_note(&mut self, path: PathBuf, group: Option<String>) {
+        let lang = self.settings.lang;
         if self.path.as_ref() == Some(&path) {
             self.move_current(group);
             return;
@@ -284,16 +316,18 @@ impl NotesApp {
         let dest = store::group_dir(&self.dir, group.as_deref());
         self.status = match store::move_note(&path, &dest) {
             Ok(_) => match &group {
-                Some(name) => format!("Nota movida a {name}"),
-                None => "Nota sacada del grupo".to_owned(),
+                Some(name) => format!("{} {name}", lang.t("Nota movida a", "Note moved to")),
+                None => lang
+                    .t("Nota sacada del grupo", "Note removed from the group")
+                    .to_owned(),
             },
-            Err(e) => format!("No se pudo mover: {e}"),
+            Err(e) => format!("{}: {e}", lang.t("No se pudo mover", "Could not move")),
         };
         self.refresh();
     }
 
     /// Aplica el diálogo de grupo. Devuelve el error para mostrarlo sin cerrar.
-    fn submit_group(&mut self, dialog: &GroupDialog, name: &str) -> Result<(), String> {
+    fn submit_group(&mut self, dialog: &GroupDialog, name: &str) -> Result<(), store::GroupError> {
         match dialog {
             GroupDialog::Create { move_note } => {
                 let name = store::create_group(&self.dir, name)?;
@@ -319,6 +353,7 @@ impl NotesApp {
     }
 
     fn delete_group(&mut self, name: &str) {
+        let lang = self.settings.lang;
         self.flush();
         let (moved, result) = store::dissolve_group(&self.dir, name);
         // Si la nota abierta se movió, seguirla a su nueva ruta.
@@ -332,8 +367,11 @@ impl NotesApp {
             self.group = None;
         }
         self.status = match result {
-            Ok(()) => format!("Grupo {name} eliminado; sus notas quedaron sin grupo"),
-            Err(e) => format!("Grupo {name}: {e}"),
+            Ok(()) => match lang {
+                Lang::Es => format!("Grupo {name} eliminado; sus notas quedaron sin grupo"),
+                Lang::En => format!("Group {name} deleted; its notes now have no group"),
+            },
+            Err(e) => format!("{} {name}: {}", lang.t("Grupo", "Group"), e.message(lang)),
         };
         self.refresh();
     }

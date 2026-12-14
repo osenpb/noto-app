@@ -1,5 +1,6 @@
 //! Tipografía, temas claro y oscuro, y las preferencias que se recuerdan entre sesiones.
 
+use crate::i18n::Lang;
 use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, Stroke, TextStyle, Theme};
 use std::{fs, path::PathBuf, sync::Arc};
 
@@ -35,11 +36,11 @@ pub enum Mode {
 impl Mode {
     pub const ALL: [Mode; 3] = [Mode::Light, Mode::Warm, Mode::Dark];
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self, lang: Lang) -> &'static str {
         match self {
-            Mode::Light => "Claro",
-            Mode::Warm => "Cálido",
-            Mode::Dark => "Oscuro",
+            Mode::Light => lang.t("Claro", "Light"),
+            Mode::Warm => lang.t("Cálido", "Warm"),
+            Mode::Dark => lang.t("Oscuro", "Dark"),
         }
     }
 
@@ -72,12 +73,12 @@ impl ColorTarget {
         ColorTarget::Group,
     ];
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self, lang: Lang) -> &'static str {
         match self {
-            ColorTarget::Button => "Botones",
-            ColorTarget::Selected => "Selección",
-            ColorTarget::Switch => "Selector de vista",
-            ColorTarget::Group => "Selector de grupo",
+            ColorTarget::Button => lang.t("Botones", "Buttons"),
+            ColorTarget::Selected => lang.t("Selección", "Selection"),
+            ColorTarget::Switch => lang.t("Selector de vista", "View switcher"),
+            ColorTarget::Group => lang.t("Selector de grupo", "Group picker"),
         }
     }
 
@@ -103,6 +104,7 @@ pub struct Settings {
     pub view: View,
     /// La lista de notas de la izquierda está desplegada.
     pub show_list: bool,
+    pub lang: Lang,
     /// Colores propios por tema y parte; None usa el del tema.
     pub colors: [[Option<Color32>; 4]; 3],
 }
@@ -113,6 +115,7 @@ impl Default for Settings {
             theme: Mode::Dark,
             view: View::Text,
             show_list: false,
+            lang: Lang::default(),
             colors: [[None; 4]; 3],
         }
     }
@@ -143,6 +146,7 @@ impl Settings {
                 "tema=claro" => s.theme = Mode::Light,
                 "tema=calido" => s.theme = Mode::Warm,
                 "lista=visible" => s.show_list = true,
+                "idioma=en" => s.lang = Lang::En,
                 "vista=dividida" => s.view = View::Split,
                 "vista=markdown" => s.view = View::Preview,
                 other => s.parse_color(other),
@@ -163,7 +167,8 @@ impl Settings {
             View::Preview => "markdown",
         };
         let list = if self.show_list { "visible" } else { "oculta" };
-        let mut text = format!("tema={theme}\nvista={view}\nlista={list}\n");
+        let lang = self.lang.code();
+        let mut text = format!("tema={theme}\nvista={view}\nlista={list}\nidioma={lang}\n");
         for mode in Mode::ALL {
             for target in ColorTarget::ALL {
                 if let Some(c) = self.color(mode, target) {
@@ -497,6 +502,7 @@ mod tests {
                         theme,
                         view,
                         show_list,
+                        lang: Lang::En,
                         ..Settings::default()
                     };
                     s.set_color(theme, ColorTarget::Selected, Some(rgb(0x1d4ed8)));

@@ -1,5 +1,6 @@
 //! Notas y grupos en disco. Una nota es un `.md` o `.txt`; un grupo es una subcarpeta.
 
+use crate::i18n::Lang;
 use chrono::Local;
 use std::{
     fs, io,
@@ -8,10 +9,55 @@ use std::{
 
 pub struct Note {
     pub path: PathBuf,
-    /// Título o primera línea con texto.
+    /// Título o primera línea con texto; vacío si no hay ninguno.
     pub title: String,
     /// Fecha de creación, tomada del nombre del archivo.
     pub when: String,
+}
+
+/// Por qué no se pudo crear, renombrar o eliminar un grupo.
+#[derive(Debug, PartialEq)]
+pub enum GroupError {
+    Empty,
+    TooLong,
+    Chars,
+    Dot,
+    Reserved,
+    Exists,
+    NotEmpty,
+    /// Mensaje del sistema operativo.
+    Io(String),
+}
+
+impl GroupError {
+    pub fn message(&self, lang: Lang) -> String {
+        let (es, en) = match self {
+            GroupError::Empty => ("Escribe un nombre", "Type a name"),
+            GroupError::TooLong => ("Máximo 60 caracteres", "60 characters at most"),
+            GroupError::Chars => (
+                r#"No se permiten < > : " / \ | ? *"#,
+                r#"These are not allowed: < > : " / \ | ? *"#,
+            ),
+            GroupError::Dot => (
+                "No puede empezar ni terminar con punto",
+                "It cannot start or end with a dot",
+            ),
+            GroupError::Reserved => ("Windows reserva ese nombre", "Windows reserves that name"),
+            GroupError::Exists => ("Ya existe", "It already exists"),
+            GroupError::NotEmpty => (
+                "la carpeta tiene otros archivos y se conserva",
+                "the folder has other files, so it was kept",
+            ),
+            GroupError::Io(message) => return message.clone(),
+        };
+        lang.t(es, en).to_owned()
+    }
+}
+
+impl From<io::Error> for GroupError {
+    fn from(e: io::Error) -> Self {
+        GroupError::Io(e.to_string())
+    }
 }
 
 /// Separa `# Título\n\ncuerpo` en (título, cuerpo). Sin título: ("", contenido).
@@ -44,7 +90,7 @@ pub fn describe(path: &Path) -> Note {
                 .find(|l| !l.is_empty())
                 .map(|l| l.chars().take(60).collect::<String>())
         })
-        .unwrap_or_else(|| "Sin título".to_owned());
+        .unwrap_or_default();
     Note {
         path: path.to_owned(),
         title,
@@ -91,65 +137,67 @@ pub fn group_dir(root: &Path, group: Option<&str>) -> PathBuf {
 }
 
 /// Un grupo es una carpeta: solo se admiten nombres que Windows acepte y que no salgan de la raíz.
-pub fn valid_group_name(name: &str) -> Result<&str, &'static str> {
+pub fn valid_group_name(name: &str) -> Result<&str, GroupError> {
     const RESERVED: [&str; 22] = [
         "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
         "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
     ];
     let name = name.trim();
     if name.is_empty() {
-        return Err("Escribe un nombre");
+        return Err(GroupError::Empty);
     }
     if name.chars().count() > 60 {
-        return Err("Máximo 60 caracteres");
+        return Err(GroupError::TooLong);
     }
     if name.contains(|c: char| c.is_control() || r#"<>:"/\|?*"#.contains(c)) {
-        return Err(r#"No se permiten < > : " / \ | ? *"#);
+        return Err(GroupError::Chars);
     }
     if name.starts_with('.') || name.ends_with('.') {
-        return Err("No puede empezar ni terminar con punto");
+        return Err(GroupError::Dot);
     }
     let base = name.split('.').next().unwrap_or(name);
     if RESERVED.iter().any(|r| r.eq_ignore_ascii_case(base)) {
-        return Err("Windows reserva ese nombre");
+        return Err(GroupError::Reserved);
     }
     Ok(name)
 }
 
-pub fn create_group(root: &Path, name: &str) -> Result<String, String> {
+pub fn create_group(root: &Path, name: &str) -> Result<String, GroupError> {
     let name = valid_group_name(name)?;
-    fs::create_dir_all(root).map_err(|e| e.to_string())?;
+    fs::create_dir_all(root)?;
     match fs::create_dir(root.join(name)) {
         Ok(()) => Ok(name.to_owned()),
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err("Ya existe".to_owned()),
-        Err(e) => Err(e.to_string()),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(GroupError::Exists),
+        Err(e) => Err(e.into()),
     }
 }
 
-pub fn rename_group(root: &Path, old: &str, new: &str) -> Result<String, String> {
+pub fn rename_group(root: &Path, old: &str, new: &str) -> Result<String, GroupError> {
     let new = valid_group_name(new)?;
     let target = root.join(new);
     // Cambiar solo mayúsculas apunta a la misma carpeta en Windows: se permite.
     if target.exists() && old.to_lowercase() != new.to_lowercase() {
-        return Err("Ya existe".to_owned());
+        return Err(GroupError::Exists);
     }
-    fs::rename(root.join(old), target).map_err(|e| e.to_string())?;
+    fs::rename(root.join(old), target)?;
     Ok(new.to_owned())
 }
 
 /// Las notas del grupo pasan a la raíz. La carpeta solo se borra si queda vacía.
 /// Devuelve dónde quedó cada nota movida, incluso si algo falla después.
-pub fn dissolve_group(root: &Path, name: &str) -> (Vec<(PathBuf, PathBuf)>, Result<(), String>) {
+pub fn dissolve_group(
+    root: &Path,
+    name: &str,
+) -> (Vec<(PathBuf, PathBuf)>, Result<(), GroupError>) {
     let dir = root.join(name);
     let mut moved = Vec::new();
     for note in list_notes(&dir) {
         match move_note(&note.path, root) {
             Ok(target) => moved.push((note.path, target)),
-            Err(e) => return (moved, Err(e.to_string())),
+            Err(e) => return (moved, Err(e.into())),
         }
     }
-    let removed = fs::remove_dir(&dir)
-        .map_err(|_| "la carpeta tiene otros archivos y se conserva".to_owned());
+    let removed = fs::remove_dir(&dir).map_err(|_| GroupError::NotEmpty);
     (moved, removed)
 }
 

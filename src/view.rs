@@ -2,6 +2,7 @@
 
 use crate::{
     Action, Group, GroupDialog, NotesApp,
+    i18n::Lang,
     theme::{self, ColorTarget, Mode, Palette, View},
 };
 use eframe::egui::{
@@ -18,13 +19,18 @@ use std::{
 /// Ancho máximo de la columna de escritura, para que las líneas no se hagan eternas.
 const COLUMN: f32 = 720.0;
 const PADDING: f32 = 28.0;
-const CREDITS: &str = concat!(
-    "Noto ",
+const VERSION: &str = concat!(
     env!("CARGO_PKG_VERSION_MAJOR"),
     ".",
-    env!("CARGO_PKG_VERSION_MINOR"),
-    " · creado por Osen"
+    env!("CARGO_PKG_VERSION_MINOR")
 );
+
+fn credits(lang: Lang) -> String {
+    format!(
+        "Noto {VERSION} · {} Osen",
+        lang.t("creado por", "created by")
+    )
+}
 
 /// Lo que viaja con el puntero al arrastrar una nota.
 struct DraggedNote {
@@ -123,24 +129,24 @@ fn icon_button(ui: &mut Ui, p: &Palette, icon: Icon, hint: &str, enabled: bool) 
 }
 
 /// Selector de vista: una píldora con la opción activa resaltada.
-fn view_switch(ui: &mut Ui, p: &Palette, current: View) -> Option<View> {
-    const OPTIONS: [(View, &str); 3] = [
-        (View::Text, "Texto"),
-        (View::Split, "Dividida"),
+fn view_switch(ui: &mut Ui, p: &Palette, lang: Lang, current: View) -> Option<View> {
+    let options = [
+        (View::Text, lang.t("Texto", "Text")),
+        (View::Split, lang.t("Dividida", "Split")),
         (View::Preview, "Markdown"),
     ];
     const SEGMENT: egui::Vec2 = vec2(76.0, 26.0);
-    let size = vec2(SEGMENT.x * OPTIONS.len() as f32 + 6.0, SEGMENT.y + 6.0);
+    let size = vec2(SEGMENT.x * options.len() as f32 + 6.0, SEGMENT.y + 6.0);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     ui.painter()
         .rect_filled(rect, CornerRadius::same(10), p.hover);
     let mut chosen = None;
-    for (i, (view, label)) in OPTIONS.into_iter().enumerate() {
+    for (i, (view, label)) in options.into_iter().enumerate() {
         let segment =
             Rect::from_min_size(rect.min + vec2(3.0 + SEGMENT.x * i as f32, 3.0), SEGMENT);
         let resp = ui
             .interact(segment, ui.scope_id().with(("view", i)), Sense::click())
-            .on_hover_text("Ctrl+M cambia de vista");
+            .on_hover_text(lang.t("Ctrl+M cambia de vista", "Ctrl+M switches view"));
         let active = view == current;
         if active {
             ui.painter()
@@ -201,6 +207,13 @@ fn column<R>(ui: &mut Ui, max: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
 }
 
 impl NotesApp {
+    /// Cambia el idioma; el último aviso se borra porque quedó en el anterior.
+    fn set_lang(&mut self, lang: Lang) {
+        self.settings.lang = lang;
+        self.status.clear();
+        self.settings.store();
+    }
+
     pub(crate) fn draw(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         self.handle_shortcuts(&ctx);
@@ -296,20 +309,37 @@ impl NotesApp {
                     .and_then(|n| n.to_str())
                     .unwrap_or("nota")
                     .to_owned(),
-                None => "Nota nueva".to_owned(),
+                None => self.settings.lang.t("Nota nueva", "New note").to_owned(),
             }
         };
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("{name} — Noto")));
     }
 
     fn toolbar(&mut self, ui: &mut Ui, p: &Palette, action: &mut Option<Action>) {
+        let lang = self.settings.lang;
         ui.horizontal(|ui| {
             // Con la lista oculta, sus controles viven aquí.
             if !self.settings.show_list {
-                if icon_button(ui, p, Icon::Sidebar, "Mostrar lista (Ctrl+L)", true).clicked() {
+                if icon_button(
+                    ui,
+                    p,
+                    Icon::Sidebar,
+                    lang.t("Mostrar lista (Ctrl+L)", "Show list (Ctrl+L)"),
+                    true,
+                )
+                .clicked()
+                {
                     *action = Some(Action::ToggleList);
                 }
-                if icon_button(ui, p, Icon::Plus, "Nueva nota (Ctrl+N)", true).clicked() {
+                if icon_button(
+                    ui,
+                    p,
+                    Icon::Plus,
+                    lang.t("Nueva nota (Ctrl+N)", "New note (Ctrl+N)"),
+                    true,
+                )
+                .clicked()
+                {
                     self.new_note();
                 }
             }
@@ -319,24 +349,50 @@ impl NotesApp {
                     Mode::Warm => Icon::Sunset,
                     Mode::Dark => Icon::Moon,
                 };
-                let button = icon_button(ui, p, icon, "Tema", true);
+                let button = icon_button(ui, p, icon, lang.t("Tema", "Theme"), true);
                 egui::Popup::menu(&button).show(|ui| {
                     for mode in Mode::ALL {
                         let selected = self.settings.theme == mode;
-                        if ui.selectable_label(selected, mode.label()).clicked() {
+                        if ui.selectable_label(selected, mode.label(lang)).clicked() {
                             let ctx = ui.ctx().clone();
                             self.set_theme(&ctx, mode);
                         }
                     }
                     ui.separator();
-                    if ui.button("Personalizar colores…").clicked() {
+                    if ui
+                        .button(lang.t("Personalizar colores…", "Customize colors…"))
+                        .clicked()
+                    {
                         self.color_dialog = Some(ColorTarget::Button);
                     }
                     ui.separator();
-                    ui.label(RichText::new(CREDITS).size(12.0).color(p.muted));
+                    ui.label(RichText::new(credits(lang)).size(12.0).color(p.muted));
+                });
+                let code = lang.code().to_uppercase();
+                let language = ui
+                    .add(
+                        egui::Button::new(RichText::new(code).size(13.0).color(p.muted))
+                            .frame(false)
+                            .min_size(vec2(30.0, 30.0)),
+                    )
+                    .on_hover_text(lang.t("Idioma", "Language"));
+                egui::Popup::menu(&language).show(|ui| {
+                    for option in Lang::ALL {
+                        if ui.selectable_label(lang == option, option.name()).clicked() {
+                            self.set_lang(option);
+                        }
+                    }
                 });
                 let can_delete = self.path.is_some();
-                if icon_button(ui, p, Icon::Trash, "Eliminar nota", can_delete).clicked() {
+                if icon_button(
+                    ui,
+                    p,
+                    Icon::Trash,
+                    lang.t("Eliminar nota", "Delete note"),
+                    can_delete,
+                )
+                .clicked()
+                {
                     // Guarda antes para que la etiqueta refleje lo último escrito.
                     self.flush();
                     if let Some(path) = self.path.clone() {
@@ -344,7 +400,7 @@ impl NotesApp {
                     }
                 }
                 ui.add_space(4.0);
-                if let Some(view) = view_switch(ui, p, self.settings.view) {
+                if let Some(view) = view_switch(ui, p, lang, self.settings.view) {
                     self.set_view(view);
                 }
             });
@@ -352,6 +408,7 @@ impl NotesApp {
     }
 
     fn sidebar(&self, ui: &mut Ui, p: &Palette, action: &mut Option<Action>) {
+        let lang = self.settings.lang;
         ui.horizontal(|ui| {
             ui.add_space(4.0);
             if let Some(logo) = &self.logo {
@@ -359,24 +416,45 @@ impl NotesApp {
             }
             ui.label(RichText::new("Noto").font(theme::semibold(20.0)));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if icon_button(ui, p, Icon::Sidebar, "Ocultar lista (Ctrl+L)", true).clicked() {
+                if icon_button(
+                    ui,
+                    p,
+                    Icon::Sidebar,
+                    lang.t("Ocultar lista (Ctrl+L)", "Hide list (Ctrl+L)"),
+                    true,
+                )
+                .clicked()
+                {
                     *action = Some(Action::ToggleList);
                 }
             });
         });
         ui.add_space(6.0);
-        let new = filled_button("+  Nueva nota", p.accent, p.on_accent, p.pill)
-            .min_size(vec2(ui.available_width(), 36.0));
+        let new = filled_button(
+            lang.t("+  Nueva nota", "+  New note"),
+            p.accent,
+            p.on_accent,
+            p.pill,
+        )
+        .min_size(vec2(ui.available_width(), 36.0));
         if ui.add(new).on_hover_text("Ctrl+N").clicked() {
             *action = Some(Action::NewIn(self.group.clone()));
         }
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             ui.add_space(4.0);
-            ui.label(RichText::new("NOTAS").size(11.0).color(p.muted));
+            ui.label(
+                RichText::new(lang.t("NOTAS", "NOTES"))
+                    .size(11.0)
+                    .color(p.muted),
+            );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let add = egui::Button::new(RichText::new("+ Grupo").size(12.5).color(p.muted))
-                    .frame(false);
+                let add = egui::Button::new(
+                    RichText::new(lang.t("+ Grupo", "+ Group"))
+                        .size(12.5)
+                        .color(p.muted),
+                )
+                .frame(false);
                 if ui.add(add).clicked() {
                     *action = Some(Action::CreateGroup { move_note: false });
                 }
@@ -391,7 +469,7 @@ impl NotesApp {
             }))
             .show(ui, |ui| {
                 ui.vertical_centered(|ui| {
-                    ui.label(RichText::new(CREDITS).size(11.5).color(p.muted));
+                    ui.label(RichText::new(credits(lang)).size(11.5).color(p.muted));
                 });
             });
         egui::ScrollArea::vertical()
@@ -400,6 +478,7 @@ impl NotesApp {
     }
 
     fn note_list(&self, ui: &mut Ui, p: &Palette, action: &mut Option<Action>) {
+        let lang = self.settings.lang;
         ui.spacing_mut().item_spacing.y = 2.0;
         let has_groups = self.groups.len() > 1;
         let dragged = egui::DragAndDrop::payload::<DraggedNote>(ui.ctx());
@@ -413,21 +492,28 @@ impl NotesApp {
                         ui.add_space(8.0);
                         ui.horizontal(|ui| {
                             ui.add_space(4.0);
-                            ui.label(RichText::new("Sin grupo").size(12.0).color(p.muted));
+                            ui.label(
+                                RichText::new(lang.t("Sin grupo", "No group"))
+                                    .size(12.0)
+                                    .color(p.muted),
+                            );
                         });
                         // Hueco cómodo para soltar cuando no hay notas sueltas.
                         ui.add_space(if dragged.is_some() { 24.0 } else { 4.0 });
                     } else if !has_groups && group.notes.is_empty() {
                         ui.add_space(8.0);
                         ui.vertical_centered(|ui| {
-                            ui.label(RichText::new("Aún no hay notas").color(p.muted));
+                            ui.label(
+                                RichText::new(lang.t("Aún no hay notas", "No notes yet"))
+                                    .color(p.muted),
+                            );
                         });
                     }
                     self.note_rows(ui, p, group, 0.0, action);
                     return;
                 };
                 let open = !self.collapsed.contains(name);
-                group_row(ui, p, name, group.notes.len(), open, action);
+                group_row(ui, p, lang, name, group.notes.len(), open, action);
                 if open {
                     self.note_rows(ui, p, group, 14.0, action);
                 }
@@ -460,7 +546,13 @@ impl NotesApp {
         indent: f32,
         action: &mut Option<Action>,
     ) {
+        let lang = self.settings.lang;
         for note in &group.notes {
+            let shown_title = if note.title.is_empty() {
+                lang.t("Sin título", "Untitled")
+            } else {
+                &note.title
+            };
             let selected = self.path.as_ref() == Some(&note.path);
             let (rect, _) =
                 ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::hover());
@@ -470,7 +562,7 @@ impl NotesApp {
                     ui.ctx(),
                     DraggedNote {
                         path: note.path.clone(),
-                        title: note.title.clone(),
+                        title: shown_title.to_owned(),
                         group: group.name.clone(),
                     },
                 );
@@ -485,7 +577,7 @@ impl NotesApp {
             }
             let color = if selected { p.selected_ink } else { p.text };
             let width = card.width() - 20.0;
-            let title = one_line(ui, &note.title, FontId::proportional(14.5), color, width);
+            let title = one_line(ui, shown_title, FontId::proportional(14.5), color, width);
             ui.painter()
                 .galley(card.min + vec2(10.0, 6.0), title, color);
             let faded = if selected {
@@ -500,7 +592,7 @@ impl NotesApp {
                 *action = Some(Action::Open(note.path.clone(), group.name.clone()));
             }
             resp.context_menu(|ui| {
-                if ui.button("Eliminar").clicked() {
+                if ui.button(lang.t("Eliminar", "Delete")).clicked() {
                     *action = Some(Action::DeleteNote(note.path.clone()));
                     ui.close();
                 }
@@ -509,8 +601,11 @@ impl NotesApp {
     }
 
     fn header(&mut self, ui: &mut Ui, p: &Palette, action: &mut Option<Action>) {
+        let lang = self.settings.lang;
         let title_edit = egui::TextEdit::singleline(&mut self.title)
-            .hint_text(RichText::new("Sin título").color(p.muted.gamma_multiply(0.7)))
+            .hint_text(
+                RichText::new(lang.t("Sin título", "Untitled")).color(p.muted.gamma_multiply(0.7)),
+            )
             .font(p.title.clone())
             .frame(egui::Frame::NONE)
             .desired_width(f32::INFINITY);
@@ -536,23 +631,38 @@ impl NotesApp {
                 }
                 egui::ComboBox::from_id_salt("group")
                     .selected_text(
-                        RichText::new(self.group.as_deref().unwrap_or("Sin grupo")).size(13.0),
+                        RichText::new(
+                            self.group
+                                .as_deref()
+                                .unwrap_or(lang.t("Sin grupo", "No group")),
+                        )
+                        .size(13.0),
                     )
                     .show_ui(ui, |ui| {
                         for group in &self.groups {
                             let selected = self.group == group.name;
-                            let label = group.name.as_deref().unwrap_or("Sin grupo");
+                            let label = group
+                                .name
+                                .as_deref()
+                                .unwrap_or(lang.t("Sin grupo", "No group"));
                             if ui.selectable_label(selected, label).clicked() && !selected {
                                 *action = Some(Action::MoveCurrent(group.name.clone()));
                             }
                         }
                         ui.separator();
-                        if ui.selectable_label(false, "+ Nuevo grupo…").clicked() {
+                        if ui
+                            .selectable_label(false, lang.t("+ Nuevo grupo…", "+ New group…"))
+                            .clicked()
+                        {
                             *action = Some(Action::CreateGroup { move_note: true });
                         }
                     });
             });
-            let mut meta = format!("{} caracteres", self.text.chars().count());
+            let mut meta = format!(
+                "{} {}",
+                self.text.chars().count(),
+                lang.t("caracteres", "characters")
+            );
             if !self.status.is_empty() {
                 meta = format!("{meta}  ·  {}", self.status);
             }
@@ -562,6 +672,7 @@ impl NotesApp {
     }
 
     fn editor(&mut self, ui: &mut Ui, p: &Palette, max: f32) {
+        let lang = self.settings.lang;
         egui::ScrollArea::vertical()
             .id_salt("editor")
             .auto_shrink([false, false])
@@ -583,7 +694,8 @@ impl NotesApp {
                     };
                     let editor = egui::TextEdit::multiline(&mut self.text)
                         .hint_text(
-                            RichText::new("Empieza a escribir…").color(p.muted.gamma_multiply(0.7)),
+                            RichText::new(lang.t("Empieza a escribir…", "Start writing…"))
+                                .color(p.muted.gamma_multiply(0.7)),
                         )
                         .layouter(&mut layouter)
                         .frame(egui::Frame::NONE)
@@ -602,6 +714,7 @@ impl NotesApp {
     }
 
     fn preview(&mut self, ui: &mut Ui, p: &Palette, max: f32) {
+        let lang = self.settings.lang;
         egui::ScrollArea::vertical()
             .id_salt("preview")
             .auto_shrink([false, false])
@@ -609,7 +722,12 @@ impl NotesApp {
                 column(ui, max, |ui| {
                     reading_style(ui, p);
                     if self.text.trim().is_empty() {
-                        ui.label(RichText::new("Nada que mostrar todavía.").color(p.muted));
+                        ui.label(
+                            RichText::new(
+                                lang.t("Nada que mostrar todavía.", "Nothing to show yet."),
+                            )
+                            .color(p.muted),
+                        );
                     } else {
                         CommonMarkViewer::new().show(ui, &mut self.markdown, &self.text);
                     }
@@ -619,14 +737,19 @@ impl NotesApp {
     }
 
     fn dialogs(&mut self, ctx: &egui::Context, p: &Palette) {
+        let lang = self.settings.lang;
         // Confirmación de eliminación de nota
         if let Some((path, label)) = self.pending_delete.clone() {
             match confirm(
                 ctx,
                 p,
-                "¿Eliminar nota?",
+                lang,
+                lang.t("¿Eliminar nota?", "Delete note?"),
                 &label,
-                "Se enviará a la papelera de reciclaje.",
+                lang.t(
+                    "Se enviará a la papelera de reciclaje.",
+                    "It will go to the recycle bin.",
+                ),
             ) {
                 Some(true) => {
                     self.pending_delete = None;
@@ -641,9 +764,13 @@ impl NotesApp {
             match confirm(
                 ctx,
                 p,
-                "¿Eliminar grupo?",
+                lang,
+                lang.t("¿Eliminar grupo?", "Delete group?"),
                 &name,
-                "Sus notas no se borran: quedan sin grupo.",
+                lang.t(
+                    "Sus notas no se borran: quedan sin grupo.",
+                    "Its notes are kept, with no group.",
+                ),
             ) {
                 Some(true) => {
                     self.pending_delete_group = None;
@@ -662,13 +789,13 @@ impl NotesApp {
             let modal = egui::Modal::new(egui::Id::unique("group_name")).show(ctx, |ui| {
                 ui.set_width(280.0);
                 ui.heading(match dialog {
-                    GroupDialog::Create { .. } => "Nuevo grupo",
-                    GroupDialog::Rename(_) => "Renombrar grupo",
+                    GroupDialog::Create { .. } => lang.t("Nuevo grupo", "New group"),
+                    GroupDialog::Rename(_) => lang.t("Renombrar grupo", "Rename group"),
                 });
                 ui.add_space(6.0);
                 let input = ui.add(
                     egui::TextEdit::singleline(&mut name)
-                        .hint_text("Nombre")
+                        .hint_text(lang.t("Nombre", "Name"))
                         .margin(egui::Margin::symmetric(10, 7))
                         .desired_width(f32::INFINITY),
                 );
@@ -683,12 +810,17 @@ impl NotesApp {
                 ui.add_space(10.0);
                 ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
                     if ui
-                        .add(filled_button("Aceptar", p.accent, p.on_accent, p.pill))
+                        .add(filled_button(
+                            lang.t("Aceptar", "OK"),
+                            p.accent,
+                            p.on_accent,
+                            p.pill,
+                        ))
                         .clicked()
                     {
                         decision = Some(true);
                     }
-                    if ui.button("Cancelar").clicked() {
+                    if ui.button(lang.t("Cancelar", "Cancel")).clicked() {
                         decision = Some(false);
                     }
                 });
@@ -699,7 +831,7 @@ impl NotesApp {
             match decision {
                 Some(true) => {
                     if let Err(e) = self.submit_group(&dialog, &name) {
-                        error = e;
+                        error = e.message(lang);
                         self.group_dialog = Some((dialog, name, error));
                     }
                 }
@@ -729,6 +861,7 @@ fn reading_style(ui: &mut Ui, p: &Palette) {
 impl NotesApp {
     /// Selector de colores del tema actual. Los cambios se ven al momento.
     fn color_picker(&mut self, ctx: &egui::Context, p: &Palette) {
+        let lang = self.settings.lang;
         let Some(mut target) = self.color_dialog else {
             return;
         };
@@ -737,14 +870,17 @@ impl NotesApp {
         let mut done = false;
         let modal = egui::Modal::new(egui::Id::unique("colors")).show(ctx, |ui| {
             ui.set_width(290.0);
-            ui.heading(format!("Colores · tema {}", mode.label()));
+            ui.heading(match lang {
+                Lang::Es => format!("Colores · tema {}", mode.label(lang)),
+                Lang::En => format!("Colors · {} theme", mode.label(lang)),
+            });
             ui.add_space(6.0);
             egui::Grid::new("color_targets")
                 .num_columns(2)
                 .show(ui, |ui| {
                     for (i, option) in ColorTarget::ALL.into_iter().enumerate() {
                         if ui
-                            .selectable_label(target == option, option.label())
+                            .selectable_label(target == option, option.label(lang))
                             .clicked()
                         {
                             target = option;
@@ -787,11 +923,16 @@ impl NotesApp {
 
             ui.add_space(10.0);
             ui.horizontal(|ui| {
-                if ui.button("Restablecer").clicked() {
+                if ui.button(lang.t("Restablecer", "Reset")).clicked() {
                     self.settings.set_color(mode, target, None);
                 }
                 ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-                    let ok = filled_button("Listo", shown.accent, shown.on_accent, shown.pill);
+                    let ok = filled_button(
+                        lang.t("Listo", "Done"),
+                        shown.accent,
+                        shown.on_accent,
+                        shown.pill,
+                    );
                     done = ui.add(ok).clicked();
                 });
             });
@@ -848,6 +989,7 @@ fn drag_preview(ctx: &egui::Context, p: &Palette, title: &str) {
 fn group_row(
     ui: &mut Ui,
     p: &Palette,
+    lang: Lang,
     name: &str,
     count: usize,
     open: bool,
@@ -885,27 +1027,37 @@ fn group_row(
     if resp.clicked() {
         *action = Some(Action::ToggleGroup(name.to_owned()));
     }
-    resp.on_hover_text("Clic derecho para más opciones")
-        .context_menu(|ui| {
-            if ui.button("Nueva nota aquí").clicked() {
-                *action = Some(Action::NewIn(Some(name.to_owned())));
-                ui.close();
-            }
-            if ui.button("Renombrar").clicked() {
-                *action = Some(Action::RenameGroup(name.to_owned()));
-                ui.close();
-            }
-            if ui.button("Eliminar grupo").clicked() {
-                *action = Some(Action::DeleteGroup(name.to_owned()));
-                ui.close();
-            }
-        });
+    resp.on_hover_text(lang.t(
+        "Clic derecho para más opciones",
+        "Right-click for more options",
+    ))
+    .context_menu(|ui| {
+        if ui
+            .button(lang.t("Nueva nota aquí", "New note here"))
+            .clicked()
+        {
+            *action = Some(Action::NewIn(Some(name.to_owned())));
+            ui.close();
+        }
+        if ui.button(lang.t("Renombrar", "Rename")).clicked() {
+            *action = Some(Action::RenameGroup(name.to_owned()));
+            ui.close();
+        }
+        if ui
+            .button(lang.t("Eliminar grupo", "Delete group"))
+            .clicked()
+        {
+            *action = Some(Action::DeleteGroup(name.to_owned()));
+            ui.close();
+        }
+    });
 }
 
 /// Diálogo Eliminar / Cancelar. Some(true) confirma, Some(false) cancela (también Esc).
 fn confirm(
     ctx: &egui::Context,
     p: &Palette,
+    lang: Lang,
     heading: &str,
     subject: &str,
     note: &str,
@@ -920,12 +1072,17 @@ fn confirm(
         ui.add_space(12.0);
         ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
             if ui
-                .add(filled_button("Eliminar", p.danger, Color32::WHITE, p.pill))
+                .add(filled_button(
+                    lang.t("Eliminar", "Delete"),
+                    p.danger,
+                    Color32::WHITE,
+                    p.pill,
+                ))
                 .clicked()
             {
                 decision = Some(true);
             }
-            if ui.button("Cancelar").clicked() {
+            if ui.button(lang.t("Cancelar", "Cancel")).clicked() {
                 decision = Some(false);
             }
         });

@@ -4,6 +4,9 @@ Notas rápidas para Windows: grupos, vista Markdown y temas claro, cálido y osc
 
 **Versión 1.0** · creado por **Osen**
 
+La interfaz está en español e inglés; se cambia con el botón `ES / EN`.
+*Available in English: use the `ES / EN` button.*
+
 ## Instalar
 
 Copia `noto.exe` donde quieras y ábrelo. No necesita instalador.
