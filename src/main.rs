@@ -59,8 +59,12 @@ enum Action {
     NewIn(Option<String>),
     RenameGroup(String),
     DeleteGroup(String),
-    CreateGroup { move_note: bool },
+    CreateGroup {
+        move_note: bool,
+    },
     MoveCurrent(Option<String>),
+    /// Nota arrastrada a otro grupo.
+    MoveNote(PathBuf, Option<String>),
     ToggleGroup(String),
     ToggleList,
 }
@@ -262,6 +266,23 @@ impl NotesApp {
         self.refresh();
     }
 
+    /// Mueve a otro grupo una nota de la lista, esté abierta o no.
+    fn move_note(&mut self, path: PathBuf, group: Option<String>) {
+        if self.path.as_ref() == Some(&path) {
+            self.move_current(group);
+            return;
+        }
+        let dest = store::group_dir(&self.dir, group.as_deref());
+        self.status = match store::move_note(&path, &dest) {
+            Ok(_) => match &group {
+                Some(name) => format!("Nota movida a {name}"),
+                None => "Nota sacada del grupo".to_owned(),
+            },
+            Err(e) => format!("No se pudo mover: {e}"),
+        };
+        self.refresh();
+    }
+
     /// Aplica el diálogo de grupo. Devuelve el error para mostrarlo sin cerrar.
     fn submit_group(&mut self, dialog: &GroupDialog, name: &str) -> Result<(), String> {
         match dialog {
@@ -329,6 +350,7 @@ impl NotesApp {
                 ));
             }
             Action::MoveCurrent(group) => self.move_current(group),
+            Action::MoveNote(path, group) => self.move_note(path, group),
             Action::ToggleGroup(name) => {
                 if !self.collapsed.remove(&name) {
                     self.collapsed.insert(name);

@@ -9,11 +9,26 @@ use eframe::egui::{
     StrokeKind, Ui, pos2, text::LayoutJob, vec2,
 };
 use egui_commonmark::CommonMarkViewer;
-use std::{sync::Arc, time::Instant};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Instant,
+};
 
 /// Ancho máximo de la columna de escritura, para que las líneas no se hagan eternas.
 const COLUMN: f32 = 720.0;
 const PADDING: f32 = 28.0;
+
+/// Lo que viaja con el puntero al arrastrar una nota.
+struct DraggedNote {
+    path: PathBuf,
+    title: String,
+    group: Option<String>,
+}
+
+fn note_id(path: &Path) -> egui::Id {
+    egui::Id::unique(("note", path))
+}
 
 #[derive(Clone, Copy)]
 enum Icon {
@@ -347,28 +362,53 @@ impl NotesApp {
     fn note_list(&self, ui: &mut Ui, p: &Palette, action: &mut Option<Action>) {
         ui.spacing_mut().item_spacing.y = 2.0;
         let has_groups = self.groups.len() > 1;
+        let dragged = egui::DragAndDrop::payload::<DraggedNote>(ui.ctx());
         for group in &self.groups {
-            let Some(name) = &group.name else {
-                if has_groups && !group.notes.is_empty() {
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        ui.add_space(4.0);
-                        ui.label(RichText::new("Sin grupo").size(12.0).color(p.muted));
-                    });
-                } else if !has_groups && group.notes.is_empty() {
-                    ui.add_space(8.0);
-                    ui.vertical_centered(|ui| {
-                        ui.label(RichText::new("Aún no hay notas").color(p.muted));
-                    });
+            let zone = ui.scope(|ui| {
+                // La zona donde soltar ocupa todo el ancho de la lista.
+                ui.set_min_width(ui.available_width());
+                let Some(name) = &group.name else {
+                    // Al arrastrar, "Sin grupo" aparece aunque esté vacío para poder soltar ahí.
+                    if has_groups && (!group.notes.is_empty() || dragged.is_some()) {
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            ui.add_space(4.0);
+                            ui.label(RichText::new("Sin grupo").size(12.0).color(p.muted));
+                        });
+                        // Hueco cómodo para soltar cuando no hay notas sueltas.
+                        ui.add_space(if dragged.is_some() { 24.0 } else { 4.0 });
+                    } else if !has_groups && group.notes.is_empty() {
+                        ui.add_space(8.0);
+                        ui.vertical_centered(|ui| {
+                            ui.label(RichText::new("Aún no hay notas").color(p.muted));
+                        });
+                    }
+                    self.note_rows(ui, p, group, 0.0, action);
+                    return;
+                };
+                let open = !self.collapsed.contains(name);
+                group_row(ui, p, name, group.notes.len(), open, action);
+                if open {
+                    self.note_rows(ui, p, group, 14.0, action);
                 }
-                self.note_rows(ui, p, group, 0.0, action);
-                continue;
-            };
-            let open = !self.collapsed.contains(name);
-            group_row(ui, p, name, group.notes.len(), open, action);
-            if open {
-                self.note_rows(ui, p, group, 14.0, action);
+            });
+            if let Some(note) = &dragged
+                && note.group != group.name
+                && ui.rect_contains_pointer(zone.response.rect)
+            {
+                ui.painter().rect_stroke(
+                    zone.response.rect,
+                    CornerRadius::same(8),
+                    Stroke::new(1.5, p.accent_text),
+                    StrokeKind::Inside,
+                );
+                if ui.input(|i| i.pointer.any_released()) {
+                    *action = Some(Action::MoveNote(note.path.clone(), group.name.clone()));
+                }
             }
+        }
+        if let Some(note) = &dragged {
+            drag_preview(ui.ctx(), p, &note.title);
         }
     }
 
@@ -382,8 +422,19 @@ impl NotesApp {
     ) {
         for note in &group.notes {
             let selected = self.path.as_ref() == Some(&note.path);
-            let (rect, resp) =
-                ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::click());
+            let (rect, _) =
+                ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::hover());
+            let resp = ui.interact(rect, note_id(&note.path), Sense::click_and_drag());
+            if resp.drag_started() {
+                egui::DragAndDrop::set_payload(
+                    ui.ctx(),
+                    DraggedNote {
+                        path: note.path.clone(),
+                        title: note.title.clone(),
+                        group: group.name.clone(),
+                    },
+                );
+            }
             let card = Rect::from_min_max(pos2(rect.left() + indent, rect.top()), rect.max);
             if selected {
                 ui.painter()
@@ -613,6 +664,31 @@ fn reading_style(ui: &mut Ui, p: &Palette) {
     widgets.inactive.corner_radius = CornerRadius::same(4);
 }
 
+/// Etiqueta con el título que sigue al puntero mientras se arrastra.
+fn drag_preview(ctx: &egui::Context, p: &Palette, title: &str) {
+    let Some(pointer) = ctx.pointer_interact_pos() else {
+        return;
+    };
+    ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Tooltip,
+        egui::Id::unique("drag_preview"),
+    ));
+    let mut job =
+        LayoutJob::simple_singleline(title.to_owned(), FontId::proportional(14.0), p.text);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(200.0);
+    let galley = painter.layout_job(job);
+    let rect = Rect::from_min_size(pointer + vec2(14.0, 6.0), galley.size() + vec2(20.0, 12.0));
+    painter.rect(
+        rect,
+        CornerRadius::same(8),
+        p.raised,
+        Stroke::new(1.0, p.border),
+        StrokeKind::Inside,
+    );
+    painter.galley(rect.min + vec2(10.0, 6.0), galley, p.text);
+}
+
 /// Cabecera de un grupo: flecha, nombre y número de notas.
 fn group_row(
     ui: &mut Ui,
@@ -703,4 +779,85 @@ fn confirm(
         decision = Some(false);
     }
     decision
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::Settings;
+    use eframe::egui::{Event, Modifiers, PointerButton, Pos2, RawInput};
+    use std::fs;
+
+    fn frame(ctx: &egui::Context, app: &mut NotesApp, events: Vec<Event>) {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(940.0, 620.0))),
+            events,
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| app.draw(ui));
+        // Sin ventana no hay a quién entregar las texturas.
+        output.textures_delta.clear();
+    }
+
+    fn button(pos: Pos2, pressed: bool) -> Event {
+        Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        }
+    }
+
+    fn drag(ctx: &egui::Context, app: &mut NotesApp, from: Pos2, to: Pos2) {
+        frame(ctx, app, vec![Event::PointerMoved(from)]);
+        frame(ctx, app, vec![button(from, true)]);
+        frame(ctx, app, vec![Event::PointerMoved(from.lerp(to, 0.5))]);
+        frame(ctx, app, vec![Event::PointerMoved(to)]);
+        frame(ctx, app, vec![button(to, false)]);
+        frame(ctx, app, vec![]);
+    }
+
+    fn center(ctx: &egui::Context, path: &Path) -> Pos2 {
+        ctx.read_response(note_id(path))
+            .expect("la nota está en la lista")
+            .rect
+            .center()
+    }
+
+    #[test]
+    fn arrastrar_una_nota_la_mueve_de_grupo() {
+        let root = std::env::temp_dir().join(format!("noto-arrastrar-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("Trabajo")).unwrap();
+        let loose = root.join("2026-01-02_10-00-00.md");
+        let grouped = root.join("Trabajo").join("2026-01-01_10-00-00.md");
+        fs::write(&loose, "suelta").unwrap();
+        fs::write(&grouped, "agrupada").unwrap();
+
+        let settings = Settings {
+            show_list: true,
+            ..Settings::default()
+        };
+        let mut app = NotesApp::new(root.clone(), settings);
+        let ctx = egui::Context::default();
+        theme::setup(&ctx);
+        theme::apply(&ctx, settings.theme);
+        frame(&ctx, &mut app, vec![]);
+        frame(&ctx, &mut app, vec![]);
+
+        // Soltarla sobre una nota del grupo la mete en él.
+        let (from, to) = (center(&ctx, &loose), center(&ctx, &grouped));
+        drag(&ctx, &mut app, from, to);
+        let moved = root.join("Trabajo").join("2026-01-02_10-00-00.md");
+        assert!(moved.exists() && !loose.exists());
+
+        // Y de vuelta a "Sin grupo", que solo aparece mientras se arrastra.
+        let from = center(&ctx, &moved);
+        frame(&ctx, &mut app, vec![Event::PointerMoved(from)]);
+        let below = center(&ctx, &grouped) + vec2(0.0, 45.0);
+        drag(&ctx, &mut app, from, below);
+        assert!(loose.exists() && !moved.exists(), "debe volver a la raíz");
+
+        fs::remove_dir_all(&root).unwrap();
+    }
 }
