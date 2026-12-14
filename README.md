@@ -7,6 +7,10 @@ Your notes are plain Markdown files on your own computer.
 
 **Version 1.0** · created by **Osen**
 
+<br>
+
+<img src="assets/screenshot.png" alt="Noto in split view with groups and a rendered Markdown note" width="800">
+
 </div>
 
 ## Features
