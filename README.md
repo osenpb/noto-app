@@ -1,8 +1,13 @@
-![Noto](assets/logo_wide.png)
+<div align="center">
 
-A small, fast note-taking app for Windows. Your notes are plain Markdown files on your own computer.
+<img src="assets/logo_wide.png" alt="Noto" width="420">
+
+A small, fast note-taking app for Windows.<br>
+Your notes are plain Markdown files on your own computer.
 
 **Version 1.0** · created by **Osen**
+
+</div>
 
 ## Features
 
